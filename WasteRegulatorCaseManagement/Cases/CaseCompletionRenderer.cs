@@ -11,6 +11,8 @@ internal static class CaseCompletionRenderer
 		ICaseTemplate template,
 		string terminalStateId,
 		IReadOnlyDictionary<string, string>? decision,
+		string? actorName,
+		string? actorEmail,
 		ClaimsPrincipal user,
 		DateTime occurredAt
 	)
@@ -24,8 +26,8 @@ internal static class CaseCompletionRenderer
 		var values = new Dictionary<string, string?>
 		{
 			["actor.id"] = user.FindFirstValue("user:id"),
-			["actor.email"] = user.FindFirstValue("user:email"),
-			["actor.name"] = user.FindFirstValue("user:name"),
+			["actor.email"] = actorEmail,
+			["actor.name"] = actorName,
 			["state.callbackStatus"] = terminalState.DisplayName,
 			["state.id"] = terminalState.Id,
 		};

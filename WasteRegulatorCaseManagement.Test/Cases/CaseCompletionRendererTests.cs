@@ -21,6 +21,8 @@ public sealed class CaseCompletionRendererTests
 			template,
 			"ACCEPTED",
 			decision: null,
+			TestCaseworkerClaims.UserName,
+			TestCaseworkerClaims.UserEmail,
 			TestCaseworkerClaims.Principal(),
 			s_occurredAt
 		);
@@ -32,6 +34,8 @@ public sealed class CaseCompletionRendererTests
 		envelope.Payload["status"].AsString.Should().Be("Accepted");
 		envelope.Payload["reason"].Should().Be(BsonNull.Value);
 		envelope.Payload["user"]["id"].AsString.Should().Be(TestCaseworkerClaims.UserId);
+		envelope.Payload["user"]["name"].AsString.Should().Be(TestCaseworkerClaims.UserName);
+		envelope.Payload["user"]["email"].AsString.Should().Be(TestCaseworkerClaims.UserEmail);
 	}
 
 	[Fact]
@@ -45,6 +49,8 @@ public sealed class CaseCompletionRendererTests
 			template,
 			"CANCELLED",
 			new Dictionary<string, string> { ["reason"] = "Duplicate submission" },
+			TestCaseworkerClaims.UserName,
+			TestCaseworkerClaims.UserEmail,
 			TestCaseworkerClaims.Principal(),
 			s_occurredAt
 		);
@@ -63,6 +69,8 @@ public sealed class CaseCompletionRendererTests
 				CsocTemplate(),
 				"UNKNOWN",
 				null,
+				TestCaseworkerClaims.UserName,
+				TestCaseworkerClaims.UserEmail,
 				TestCaseworkerClaims.Principal(),
 				s_occurredAt
 			);
