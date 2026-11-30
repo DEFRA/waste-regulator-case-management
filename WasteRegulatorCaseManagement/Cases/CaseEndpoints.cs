@@ -35,7 +35,7 @@ public static class CaseEndpoints
 	// force in-memory JSON / BSON parsing before any size guard fires.
 	// The caps are deliberately generous for the legitimate use cases
 	// (a real submission payload is well under 1 MB; a note or an action's
-	// decision is well under 100 KB; status / assign carry just a couple
+	// decision is well under 100 KB; assign / unassign carry just a couple
 	// of small string fields).
 	public const long MaxSubmitBodyBytes = 1 * 1024 * 1024; // 1 MB
 	public const long MaxNoteBodyBytes = 100 * 1024; // 100 KB
@@ -138,10 +138,12 @@ public static class CaseEndpoints
 				"Removes the case's assignee. Unassigning a case with no assignee changes nothing and returns "
 					+ "`X-Idempotent-Replay: true`. A concluded case cannot be unassigned and returns 409."
 			)
+			.ProducesProblem(StatusCodes.Status400BadRequest)
 			.ProducesProblem(StatusCodes.Status401Unauthorized)
 			.ProducesProblem(StatusCodes.Status403Forbidden)
 			.ProducesProblem(StatusCodes.Status404NotFound)
 			.ProducesProblem(StatusCodes.Status409Conflict)
+			.WithMetadata(new RequestSizeLimitAttribute(MaxAssignBodyBytes))
 			.RequireAuthorization();
 
 		group

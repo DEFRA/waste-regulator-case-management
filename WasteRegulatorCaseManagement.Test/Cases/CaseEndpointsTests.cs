@@ -2012,6 +2012,22 @@ public class CaseEndpointsTests
 	}
 
 	[Fact]
+	public async Task Unassign_returns_400_for_a_malformed_body()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+
+		var response = await client.PostAsync(
+			$"/cases/{Ulid.NewUlid()}/unassign",
+			new StringContent("{ \"actorName\": ", Encoding.UTF8, "application/json"),
+			cancellationToken
+		);
+
+		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+	}
+
+	[Fact]
 	public async Task Unassign_succeeds_for_caller_with_only_standard_role()
 	{
 		// RA-323: every caseworker holds the same role.
