@@ -11,6 +11,6 @@ internal sealed record AddCaseNoteRequest(
 	[property: Description("The note, at most 4,000 characters. Leading and trailing whitespace is removed.")]
 	string Text,
 
-	[property: Description("The name of the caseworker adding the note, recorded on the timeline. Leading and trailing whitespace is removed.")]
+	[property: Description("The name of the caseworker adding the note, recorded on the timeline, at most 256 characters. Leading and trailing whitespace is removed.")]
 	string? ActorName = null
 );

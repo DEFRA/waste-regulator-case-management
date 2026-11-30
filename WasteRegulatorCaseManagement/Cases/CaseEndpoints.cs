@@ -553,6 +553,7 @@ public static class CaseEndpoints
 			or CaseActionFailureCode.InvalidTransition
 			or CaseActionFailureCode.InvalidAssignment
 			or CaseActionFailureCode.InvalidNote
+			or CaseActionFailureCode.InvalidActor
 			or CaseActionFailureCode.MissingDecisionField
 			or CaseActionFailureCode.InvalidCompletionEvent => TypedResults.Problem(
 				title: "Invalid action",

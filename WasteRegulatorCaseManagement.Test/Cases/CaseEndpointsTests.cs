@@ -973,6 +973,25 @@ public class CaseEndpointsTests
 	}
 
 	[Fact]
+	public async Task Accept_with_an_actor_name_over_the_limit_returns_400_and_leaves_the_case_submitted()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var caseId = await SubmitCSoCCaseAsync(client, "csoc-2024-eng-00137", cancellationToken);
+
+		var response = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/actions/accept",
+			new { actorName = new string('x', CaseService.MaxActorNameLength + 1), actorEmail = "caseworker@regulator.example" },
+			cancellationToken
+		);
+
+		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+		TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(caseId, cancellationToken))
+			.StateId.Should().Be("SUBMITTED");
+	}
+
+	[Fact]
 	public async Task Cancel_writes_a_completion_envelope_with_the_cancelled_status_and_reason()
 	{
 		var cancellationToken = TestContext.Current.CancellationToken;

@@ -31,6 +31,11 @@ public enum CaseActionFailureCode
 	InvalidNote,
 
 	/// <summary>
+	/// The actor's name or email was over its length limit.
+	/// </summary>
+	InvalidActor,
+
+	/// <summary>
 	/// The action's decision omitted a field its transition requires.
 	/// </summary>
 	MissingDecisionField,

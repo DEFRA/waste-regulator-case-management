@@ -271,8 +271,14 @@ public sealed class CaseService : ICaseService
 		{
 			return nationFailure;
 		}
-		actorName = NormaliseActorField(actorName);
-		actorEmail = NormaliseActorField(actorEmail);
+		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
+		{
+			return nameFailure;
+		}
+		if (NormaliseActorField(ref actorEmail, "Actor email", MaxActorEmailLength) is { } emailFailure)
+		{
+			return emailFailure;
+		}
 
 		var (caseRecord, template, failure) = await LoadAsync(caseId, cancellationToken);
 		if (caseRecord is not null && !CaseNationScope.Includes(user, caseRecord))
@@ -453,7 +459,10 @@ public sealed class CaseService : ICaseService
 		{
 			return nationFailure;
 		}
-		actorName = NormaliseActorField(actorName);
+		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
+		{
+			return nameFailure;
+		}
 
 		if (string.IsNullOrWhiteSpace(assigneeId))
 		{
@@ -557,7 +566,10 @@ public sealed class CaseService : ICaseService
 		{
 			return nationFailure;
 		}
-		actorName = NormaliseActorField(actorName);
+		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
+		{
+			return nameFailure;
+		}
 
 		var caseRecord = await _persistence.GetByIdAsync(caseId, cancellationToken);
 		if (caseRecord is null || !CaseNationScope.Includes(user, caseRecord))
@@ -630,10 +642,33 @@ public sealed class CaseService : ICaseService
 	public const int MaxNoteLength = 4000;
 
 	/// <summary>
-	/// Trims an actor's name or email, treating blank as absent.
+	/// Maximum length of the actor's name, recorded on every timeline entry.
+	/// Matches the cap the <c>x-cdp-user-name</c> header had, so the field
+	/// cannot bloat the case document.
 	/// </summary>
-	private static string? NormaliseActorField(string? value) =>
-		string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+	public const int MaxActorNameLength = 256;
+
+	/// <summary>
+	/// Maximum length of the actor's email, rendered into completion events.
+	/// 320 is the longest address RFC 5321 allows.
+	/// </summary>
+	public const int MaxActorEmailLength = 320;
+
+	/// <summary>
+	/// Trims <paramref name="value"/>, treating blank as absent, and refuses
+	/// it when over <paramref name="maxLength"/> rather than truncating, as
+	/// the value is audit attribution.
+	/// </summary>
+	private static CaseActionResult? NormaliseActorField(ref string? value, string label, int maxLength)
+	{
+		value = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+		return value?.Length > maxLength
+			? CaseActionResult.Failure(
+				CaseActionFailureCode.InvalidActor,
+				$"{label} must be {maxLength} characters or fewer."
+			)
+			: null;
+	}
 
 	public async Task<CaseActionResult> AddNoteAsync(
 		string caseId,
@@ -651,7 +686,10 @@ public sealed class CaseService : ICaseService
 		{
 			return nationFailure;
 		}
-		actorName = NormaliseActorField(actorName);
+		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
+		{
+			return nameFailure;
+		}
 
 		if (!ValidateNoteText(text, out var trimmed, out var noteFailure))
 		{

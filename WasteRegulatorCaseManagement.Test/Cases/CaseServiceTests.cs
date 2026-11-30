@@ -1252,6 +1252,73 @@ public class CaseServiceTests : IAsyncDisposable
 		fetched.Timeline.Should().ContainSingle().Which.PerformedByName.Should().Be("Gwŷn Caseworker");
 	}
 
+	[Theory]
+	[InlineData("assign")]
+	[InlineData("unassign")]
+	[InlineData("note")]
+	[InlineData("action")]
+	public async Task An_actor_name_over_the_limit_is_refused_and_the_case_is_unchanged(string operation)
+	{
+		var type = BuildType(
+			transitions: [new CaseTransition("approve", "Approve", "submitted", "approved")]
+		);
+		var caseRecord = await SeedAsync();
+		var service = BuildService(type);
+		var actorName = new string('x', CaseService.MaxActorNameLength + 1);
+		var ct = TestContext.Current.CancellationToken;
+
+		var result = operation switch
+		{
+			"assign" => await service.AssignAsync(caseRecord.Id, "alice-1", "Alice", actorName, User(), ct),
+			"unassign" => await service.UnassignAsync(caseRecord.Id, actorName, User(), ct),
+			"note" => await service.AddNoteAsync(caseRecord.Id, "Checked.", actorName, User(), ct),
+			_ => await service.ApplyActionAsync(
+				caseRecord.Id, "approve", decision: null, actorName, TestCaseworkerClaims.UserEmail, User(), ct),
+		};
+
+		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.InvalidActor });
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Should().BeEquivalentTo(new { StateId = "submitted", Timeline = Array.Empty<CaseTimelineEntry>(), Version = 0 });
+	}
+
+	[Fact]
+	public async Task An_actor_name_at_the_limit_is_accepted()
+	{
+		var type = BuildType();
+		var caseRecord = await SeedAsync();
+		var actorName = new string('x', CaseService.MaxActorNameLength);
+
+		var result = await BuildService(type)
+			.AddNoteAsync(caseRecord.Id, "Checked.", actorName, User(), TestContext.Current.CancellationToken);
+
+		result.IsSuccess.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task An_actor_email_over_the_limit_is_refused_and_the_case_is_unchanged()
+	{
+		var type = BuildType(
+			transitions: [new CaseTransition("approve", "Approve", "submitted", "approved")]
+		);
+		var caseRecord = await SeedAsync();
+		var actorEmail = new string('x', CaseService.MaxActorEmailLength - "@regulator.example".Length + 1) + "@regulator.example";
+
+		var result = await BuildService(type)
+			.ApplyActionAsync(
+				caseRecord.Id,
+				"approve",
+				decision: null,
+				TestCaseworkerClaims.UserName,
+				actorEmail,
+				User(),
+				TestContext.Current.CancellationToken
+			);
+
+		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.InvalidActor });
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Should().BeEquivalentTo(new { StateId = "submitted", Version = 0 });
+	}
+
 	[Fact]
 	public async Task AddNote_returns_not_found_when_case_missing()
 	{
