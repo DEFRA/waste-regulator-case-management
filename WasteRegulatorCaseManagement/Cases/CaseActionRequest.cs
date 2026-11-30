@@ -3,10 +3,10 @@ using System.ComponentModel;
 namespace WasteRegulatorCaseManagement.Cases;
 
 /// <summary>
-/// A caseworker's decision on a case, given with the action that concludes
-/// it, such as the reason a CSoC submission is cancelled.
+/// The body of an action: the caseworker's decision, such as the reason a
+/// CSoC submission is cancelled, and the caseworker's name and email.
 /// </summary>
-[Description("The decision recorded with the action.")]
+[Description("The decision recorded with the action, and the caseworker applying it.")]
 internal sealed record CaseActionRequest(
 	[property: Description("Decision fields, by name. An action that requires fields, such as CSoC `cancel` and its `reason`, is refused without them.")]
 	IReadOnlyDictionary<string, string>? Decision = null,
