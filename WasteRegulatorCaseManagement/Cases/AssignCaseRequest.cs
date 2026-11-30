@@ -14,6 +14,6 @@ internal sealed record AssignCaseRequest(
 	[property: Description("The caseworker's name, kept on the case for display.")]
 	string? AssigneeName = null,
 
-	[property: Description("The name of the caseworker making the assignment, recorded on the timeline.")]
+	[property: Description("The name of the caseworker making the assignment, recorded on the timeline. Leading and trailing whitespace is removed.")]
 	string? ActorName = null
 );

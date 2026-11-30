@@ -944,6 +944,35 @@ public class CaseEndpointsTests
 	}
 
 	[Fact]
+	public async Task Accept_writes_a_trimmed_non_latin_1_actor_name_and_email_to_the_timeline_and_completion_envelope()
+	{
+		// A name outside Latin-1 cannot travel in a header, which is why it
+		// moved into the body; this proves it survives JSON, the BSON
+		// completion envelope and the timeline intact, with padding removed.
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var caseId = await SubmitCSoCCaseAsync(client, "csoc-2024-eng-00136", cancellationToken);
+
+		var response = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/actions/accept",
+			new { actorName = "  Gwŷn Caseworker  ", actorEmail = " gwŷn@regulator.example " },
+			cancellationToken
+		);
+
+		response.StatusCode.Should().Be(HttpStatusCode.OK);
+		var envelope = await factory.LatestCompletionEnvelopeAsync(cancellationToken);
+		var persisted = TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(caseId, cancellationToken));
+
+		using var scope = new AssertionScope();
+		var user = envelope.Payload["user"].AsBsonDocument;
+		user["name"].AsString.Should().Be("Gwŷn Caseworker");
+		user["email"].AsString.Should().Be("gwŷn@regulator.example");
+		persisted.Timeline.Should().ContainSingle(e => e.Action == "state-changed")
+			.Which.PerformedByName.Should().Be("Gwŷn Caseworker");
+	}
+
+	[Fact]
 	public async Task Cancel_writes_a_completion_envelope_with_the_cancelled_status_and_reason()
 	{
 		var cancellationToken = TestContext.Current.CancellationToken;

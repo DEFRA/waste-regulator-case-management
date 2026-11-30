@@ -223,7 +223,8 @@ caseworker's id from the `x-cdp-user-id` header as the `user:id` claim,
 which `Case.Timeline.PerformedById` records. The caseworker's name and
 email are not headers: each request that changes a case carries them in its
 body as `actorName` and `actorEmail`, recorded as `PerformedByName` and
-rendered into completion event payloads. Role membership is not part of the
+rendered into completion event payloads. Both are trimmed, and a blank
+value counts as absent. Role membership is not part of the
 trust contract — see ADR-0005.
 
 ### Storage

@@ -8,6 +8,6 @@ namespace WasteRegulatorCaseManagement.Cases;
 /// </summary>
 [Description("The caseworker unassigning the case.")]
 internal sealed record UnassignCaseRequest(
-	[property: Description("The name of the caseworker unassigning the case, recorded on the timeline.")]
+	[property: Description("The name of the caseworker unassigning the case, recorded on the timeline. Leading and trailing whitespace is removed.")]
 	string? ActorName = null
 );

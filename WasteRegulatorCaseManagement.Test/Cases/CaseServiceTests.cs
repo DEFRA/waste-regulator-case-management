@@ -1212,6 +1212,46 @@ public class CaseServiceTests : IAsyncDisposable
 		fetched.Timeline.Should().BeEmpty();
 	}
 
+	// ---------------------- Actor name and email ----------------------
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("   ")]
+	[InlineData("\t\n")]
+	public async Task A_blank_actor_name_is_recorded_as_absent(string actorName)
+	{
+		var type = BuildType();
+		var caseRecord = await SeedAsync();
+
+		var result = await BuildService(type)
+			.AddNoteAsync(caseRecord.Id, "Checked.", actorName, User(), TestContext.Current.CancellationToken);
+
+		result.IsSuccess.Should().BeTrue();
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Timeline.Should().ContainSingle().Which.PerformedByName.Should().BeNull();
+	}
+
+	[Fact]
+	public async Task The_actor_name_is_trimmed_before_it_is_recorded()
+	{
+		var type = BuildType();
+		var caseRecord = await SeedAsync();
+
+		var result = await BuildService(type)
+			.AssignAsync(
+				caseRecord.Id,
+				"alice-1",
+				"Alice Example",
+				actorName: "  Gwŷn Caseworker  ",
+				User(),
+				TestContext.Current.CancellationToken
+			);
+
+		result.IsSuccess.Should().BeTrue();
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Timeline.Should().ContainSingle().Which.PerformedByName.Should().Be("Gwŷn Caseworker");
+	}
+
 	[Fact]
 	public async Task AddNote_returns_not_found_when_case_missing()
 	{

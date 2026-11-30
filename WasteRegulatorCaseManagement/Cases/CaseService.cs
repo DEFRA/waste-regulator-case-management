@@ -271,6 +271,8 @@ public sealed class CaseService : ICaseService
 		{
 			return nationFailure;
 		}
+		actorName = NormaliseActorField(actorName);
+		actorEmail = NormaliseActorField(actorEmail);
 
 		var (caseRecord, template, failure) = await LoadAsync(caseId, cancellationToken);
 		if (caseRecord is not null && !CaseNationScope.Includes(user, caseRecord))
@@ -451,6 +453,7 @@ public sealed class CaseService : ICaseService
 		{
 			return nationFailure;
 		}
+		actorName = NormaliseActorField(actorName);
 
 		if (string.IsNullOrWhiteSpace(assigneeId))
 		{
@@ -554,6 +557,7 @@ public sealed class CaseService : ICaseService
 		{
 			return nationFailure;
 		}
+		actorName = NormaliseActorField(actorName);
 
 		var caseRecord = await _persistence.GetByIdAsync(caseId, cancellationToken);
 		if (caseRecord is null || !CaseNationScope.Includes(user, caseRecord))
@@ -625,6 +629,12 @@ public sealed class CaseService : ICaseService
 	/// </summary>
 	public const int MaxNoteLength = 4000;
 
+	/// <summary>
+	/// Trims an actor's name or email, treating blank as absent.
+	/// </summary>
+	private static string? NormaliseActorField(string? value) =>
+		string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
 	public async Task<CaseActionResult> AddNoteAsync(
 		string caseId,
 		string text,
@@ -641,6 +651,7 @@ public sealed class CaseService : ICaseService
 		{
 			return nationFailure;
 		}
+		actorName = NormaliseActorField(actorName);
 
 		if (!ValidateNoteText(text, out var trimmed, out var noteFailure))
 		{
