@@ -43,6 +43,7 @@ public class OpenApiEndpointTests
 	[InlineData("SubmitCase")]
 	[InlineData("AssignCase")]
 	[InlineData("AddCaseNote")]
+	[InlineData("ApplyCaseAction")]
 	public async Task Request_body_example_is_present_for_known_operation(string operationId)
 	{
 		// Drift guard for CaseOpenApiExampleTransformer: if an
@@ -82,6 +83,30 @@ public class OpenApiEndpointTests
 		found.Should().BeTrue($"Operation id '{operationId}' was not found in the OpenAPI document. " +
 			"Either the endpoint was renamed or removed — update CaseOpenApiExampleTransformer " +
 			"to match.");
+	}
+
+	[Fact]
+	public async Task Apply_case_action_example_carries_the_actor_name_and_email()
+	{
+		// The CSoC completion event renders the actor's name and email from
+		// the request body, so executing the pre-filled example in Swagger
+		// UI's Try it out fails with 400 unless the example carries both.
+		var ct = TestContext.Current.CancellationToken;
+		await using var factory = new OpenApiFactory();
+		using var client = factory.CreateClient();
+
+		var body = await client.GetStringAsync("/openapi/v1.json", ct);
+		using var document = JsonDocument.Parse(body);
+
+		var example = document.RootElement.GetProperty("paths").EnumerateObject()
+			.SelectMany(path => path.Value.EnumerateObject())
+			.Single(op => op.Value.TryGetProperty("operationId", out var id) &&
+				id.GetString() == "ApplyCaseAction")
+			.Value.GetProperty("requestBody").GetProperty("content")
+			.GetProperty("application/json").GetProperty("example");
+
+		example.GetProperty("actorName").GetString().Should().NotBeNullOrWhiteSpace();
+		example.GetProperty("actorEmail").GetString().Should().NotBeNullOrWhiteSpace();
 	}
 
 	private sealed class OpenApiFactory : WebApplicationFactory<Program>
