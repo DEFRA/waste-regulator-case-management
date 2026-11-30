@@ -35,10 +35,18 @@ public interface ICaseService
 		CancellationToken cancellationToken = default
 	);
 
+	/// <summary>
+	/// Apply the action <paramref name="actionId"/> to a case.
+	/// <paramref name="actorName"/> is recorded on the timeline, and with
+	/// <paramref name="actorEmail"/> fills the <c>actor.*</c> placeholders
+	/// of a completion event.
+	/// </summary>
 	Task<CaseActionResult> ApplyActionAsync(
 		string caseId,
 		string actionId,
 		IReadOnlyDictionary<string, string>? decision,
+		string? actorName,
+		string? actorEmail,
 		ClaimsPrincipal user,
 		CancellationToken cancellationToken = default
 	);
@@ -54,6 +62,7 @@ public interface ICaseService
 		string caseId,
 		string assigneeId,
 		string? assigneeName,
+		string? actorName,
 		ClaimsPrincipal user,
 		CancellationToken cancellationToken = default
 	);
@@ -64,20 +73,21 @@ public interface ICaseService
 	/// </summary>
 	Task<CaseActionResult> UnassignAsync(
 		string caseId,
+		string? actorName,
 		ClaimsPrincipal user,
 		CancellationToken cancellationToken = default
 	);
 
 	/// <summary>
-	/// Append a free-text case-level note (RA-96). Authoring identity is
-	/// snapshotted from the supplied <see cref="ClaimsPrincipal"/> at the
-	/// time of the call so the audit narrative survives later directory
-	/// changes. Notes are append-only; this is the only mutation the
+	/// Append a free-text case-level note (RA-96). The author's id and
+	/// <paramref name="actorName"/> are snapshotted at the time of the call
+	/// so the audit narrative survives later directory changes. Notes are append-only; this is the only mutation the
 	/// framework offers for them. Audited as <c>note-added</c>.
 	/// </summary>
 	Task<CaseActionResult> AddNoteAsync(
 		string caseId,
 		string text,
+		string? actorName,
 		ClaimsPrincipal user,
 		CancellationToken cancellationToken = default
 	);
@@ -247,6 +257,8 @@ public sealed class CaseService : ICaseService
 		string caseId,
 		string actionId,
 		IReadOnlyDictionary<string, string>? decision,
+		string? actorName,
+		string? actorEmail,
 		ClaimsPrincipal user,
 		CancellationToken cancellationToken = default
 	)
@@ -258,6 +270,14 @@ public sealed class CaseService : ICaseService
 		if (RequireCallerNation(user) is { } nationFailure)
 		{
 			return nationFailure;
+		}
+		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
+		{
+			return nameFailure;
+		}
+		if (NormaliseActorField(ref actorEmail, "Actor email", MaxActorEmailLength) is { } emailFailure)
+		{
+			return emailFailure;
 		}
 
 		var (caseRecord, template, failure) = await LoadAsync(caseId, cancellationToken);
@@ -338,7 +358,7 @@ public sealed class CaseService : ICaseService
 
 		var previousState = caseRecord.StateId;
 		var now = _timeProvider.GetUtcNow().UtcDateTime;
-		ApplyTransition(caseRecord, template, transition, decision, user, now);
+		ApplyTransition(caseRecord, template, transition, decision, actorName, user, now);
 
 		CaseCompletionEnvelopeContent? completionContent = null;
 		if (caseRecord.IsTerminal)
@@ -350,7 +370,7 @@ public sealed class CaseService : ICaseService
 					template,
 					transition.ToStateId,
 					decision,
-					user,
+					new CompletionActor(user.FindFirstValue("user:id"), actorName, actorEmail),
 					now
 				);
 			}
@@ -396,6 +416,7 @@ public sealed class CaseService : ICaseService
 		ICaseTemplate template,
 		CaseTransition transition,
 		IReadOnlyDictionary<string, string>? decision,
+		string? actorName,
 		ClaimsPrincipal user,
 		DateTime now
 	)
@@ -418,13 +439,14 @@ public sealed class CaseService : ICaseService
 				details[$"decision.{field}"] = value;
 			}
 		}
-		AppendTimelineEntry(caseRecord, "state-changed", "Action applied", user, now, details);
+		AppendTimelineEntry(caseRecord, "state-changed", "Action applied", actorName, user, now, details);
 	}
 
 	public async Task<CaseActionResult> AssignAsync(
 		string caseId,
 		string assigneeId,
 		string? assigneeName,
+		string? actorName,
 		ClaimsPrincipal user,
 		CancellationToken cancellationToken = default
 	)
@@ -436,6 +458,10 @@ public sealed class CaseService : ICaseService
 		if (RequireCallerNation(user) is { } nationFailure)
 		{
 			return nationFailure;
+		}
+		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
+		{
+			return nameFailure;
 		}
 
 		if (string.IsNullOrWhiteSpace(assigneeId))
@@ -494,6 +520,7 @@ public sealed class CaseService : ICaseService
 			caseRecord,
 			"assigned",
 			"Assigned",
+			actorName,
 			user,
 			caseRecord.AssignedAt.Value,
 			new()
@@ -526,6 +553,7 @@ public sealed class CaseService : ICaseService
 
 	public async Task<CaseActionResult> UnassignAsync(
 		string caseId,
+		string? actorName,
 		ClaimsPrincipal user,
 		CancellationToken cancellationToken = default
 	)
@@ -537,6 +565,10 @@ public sealed class CaseService : ICaseService
 		if (RequireCallerNation(user) is { } nationFailure)
 		{
 			return nationFailure;
+		}
+		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
+		{
+			return nameFailure;
 		}
 
 		var caseRecord = await _persistence.GetByIdAsync(caseId, cancellationToken);
@@ -573,6 +605,7 @@ public sealed class CaseService : ICaseService
 			caseRecord,
 			"unassigned",
 			"Unassigned",
+			actorName,
 			user,
 			now,
 			new()
@@ -608,9 +641,39 @@ public sealed class CaseService : ICaseService
 	/// </summary>
 	public const int MaxNoteLength = 4000;
 
+	/// <summary>
+	/// Maximum length of the actor's name, recorded on every timeline entry.
+	/// Matches the cap the <c>x-cdp-user-name</c> header had, so the field
+	/// cannot bloat the case document.
+	/// </summary>
+	public const int MaxActorNameLength = 256;
+
+	/// <summary>
+	/// Maximum length of the actor's email, rendered into completion events.
+	/// 320 is the longest address RFC 5321 allows.
+	/// </summary>
+	public const int MaxActorEmailLength = 320;
+
+	/// <summary>
+	/// Trims <paramref name="value"/>, treating blank as absent, and refuses
+	/// it when over <paramref name="maxLength"/> rather than truncating, as
+	/// the value is audit attribution.
+	/// </summary>
+	private static CaseActionResult? NormaliseActorField(ref string? value, string label, int maxLength)
+	{
+		value = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+		return value?.Length > maxLength
+			? CaseActionResult.Failure(
+				CaseActionFailureCode.InvalidActor,
+				$"{label} must be {maxLength} characters or fewer."
+			)
+			: null;
+	}
+
 	public async Task<CaseActionResult> AddNoteAsync(
 		string caseId,
 		string text,
+		string? actorName,
 		ClaimsPrincipal user,
 		CancellationToken cancellationToken = default
 	)
@@ -622,6 +685,10 @@ public sealed class CaseService : ICaseService
 		if (RequireCallerNation(user) is { } nationFailure)
 		{
 			return nationFailure;
+		}
+		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
+		{
+			return nameFailure;
 		}
 
 		if (!ValidateNoteText(text, out var trimmed, out var noteFailure))
@@ -650,6 +717,7 @@ public sealed class CaseService : ICaseService
 			caseRecord,
 			"note-added",
 			"Note added",
+			actorName,
 			user,
 			now,
 			new() { ["text"] = trimmed }
@@ -865,13 +933,14 @@ public sealed class CaseService : ICaseService
 	/// <summary>
 	/// Append a single entry to the case's timeline (RA-97). Called
 	/// from every engine method on the success path so every case type
-	/// has a complete, automatic audit trail. Identity is snapshotted from the supplied principal at
-	/// write time.
+	/// has a complete, automatic audit trail. The actor's id, from the
+	/// supplied principal, and name are snapshotted at write time.
 	/// </summary>
 	private static void AppendTimelineEntry(
 		Case caseRecord,
 		string action,
 		string actionDisplayName,
+		string? actorName,
 		ClaimsPrincipal? user,
 		DateTime performedAt,
 		Dictionary<string, string?> details
@@ -883,7 +952,7 @@ public sealed class CaseService : ICaseService
 			new Actor(
 				ResolveActorUserId(user)
 					?? throw new InvalidOperationException("Timeline entry requires an actor id."),
-				user?.FindFirstValue("user:name")),
+				actorName),
 			performedAt,
 			details
 		);

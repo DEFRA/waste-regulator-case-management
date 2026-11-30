@@ -51,8 +51,10 @@ public class CaseEngineEndpointsTests
 			SubmittedBy = "test-client"
 		}, cancellationToken);
 
-		var response = await client.PostAsync(
-			$"/cases/{caseId}/actions/approve", content: null, cancellationToken);
+		var response = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/actions/approve",
+			new { actorName = TestCaseworkerClaims.UserName, actorEmail = TestCaseworkerClaims.UserEmail },
+			cancellationToken);
 
 		response.StatusCode.Should().Be(HttpStatusCode.OK);
 		var body = await response.Content.ReadFromJsonAsync<CaseResponse>(cancellationToken);
@@ -79,8 +81,10 @@ public class CaseEngineEndpointsTests
 			SubmittedBy = "test-client"
 		}, cancellationToken);
 
-		var response = await client.PostAsync(
-			$"/cases/{caseId}/actions/approve", content: null, cancellationToken);
+		var response = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/actions/approve",
+			new { actorName = TestCaseworkerClaims.UserName, actorEmail = TestCaseworkerClaims.UserEmail },
+			cancellationToken);
 
 		response.StatusCode.Should().Be(HttpStatusCode.OK);
 		var body = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<CaseResponse>(cancellationToken));

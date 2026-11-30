@@ -144,6 +144,8 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"approve",
 				decision: null,
+				actorName: TestCaseworkerClaims.UserName,
+				actorEmail: TestCaseworkerClaims.UserEmail,
 				User(),
 				TestContext.Current.CancellationToken
 			);
@@ -166,6 +168,8 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"approve",
 				decision: null,
+				actorName: TestCaseworkerClaims.UserName,
+				actorEmail: TestCaseworkerClaims.UserEmail,
 				User(),
 				TestContext.Current.CancellationToken
 			);
@@ -188,6 +192,8 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"withdraw",
 				decision: null,
+				actorName: TestCaseworkerClaims.UserName,
+				actorEmail: TestCaseworkerClaims.UserEmail,
 				User(),
 				TestContext.Current.CancellationToken
 			);
@@ -210,6 +216,8 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"approve",
 				decision: null,
+				actorName: TestCaseworkerClaims.UserName,
+				actorEmail: TestCaseworkerClaims.UserEmail,
 				User(),
 				TestContext.Current.CancellationToken
 			);
@@ -226,7 +234,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var caseRecord = await SeedAsync();
 
 		var result = await BuildService(type)
-			.ApplyActionAsync(caseRecord.Id, "delete", decision: null, User(), TestContext.Current.CancellationToken);
+			.ApplyActionAsync(caseRecord.Id, "delete", decision: null, actorName: TestCaseworkerClaims.UserName, actorEmail: TestCaseworkerClaims.UserEmail, User(), TestContext.Current.CancellationToken);
 
 		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.UnknownAction });
 	}
@@ -259,7 +267,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var caseRecord = await SeedAsync(stateId: "state-b");
 
 		var result = await BuildService(type)
-			.ApplyActionAsync(caseRecord.Id, "ping", decision: null, User(), TestContext.Current.CancellationToken);
+			.ApplyActionAsync(caseRecord.Id, "ping", decision: null, actorName: TestCaseworkerClaims.UserName, actorEmail: TestCaseworkerClaims.UserEmail, User(), TestContext.Current.CancellationToken);
 
 		result.IsSuccess.Should().BeTrue();
 		var fetched = await GetAsync(caseRecord.Id);
@@ -290,7 +298,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var caseRecord = await SeedAsync(stateId: "state-c");
 
 		var result = await BuildService(type)
-			.ApplyActionAsync(caseRecord.Id, "ping", decision: null, User(), TestContext.Current.CancellationToken);
+			.ApplyActionAsync(caseRecord.Id, "ping", decision: null, actorName: TestCaseworkerClaims.UserName, actorEmail: TestCaseworkerClaims.UserEmail, User(), TestContext.Current.CancellationToken);
 
 		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.InvalidTransition });
 	}
@@ -308,6 +316,8 @@ public class CaseServiceTests : IAsyncDisposable
 			caseRecord.Id,
 			"approve",
 			decision: null,
+			actorName: TestCaseworkerClaims.UserName,
+			actorEmail: TestCaseworkerClaims.UserEmail,
 			User(),
 			TestContext.Current.CancellationToken
 		);
@@ -355,6 +365,8 @@ public class CaseServiceTests : IAsyncDisposable
 			caseRecord.Id,
 			"approve",
 			decision: null,
+			actorName: TestCaseworkerClaims.UserName,
+			actorEmail: TestCaseworkerClaims.UserEmail,
 			User(),
 			TestContext.Current.CancellationToken
 		);
@@ -378,6 +390,7 @@ public class CaseServiceTests : IAsyncDisposable
 			.AddNoteAsync(
 				caseRecord.Id,
 				"An audit-worthy observation.",
+				actorName: null,
 				User(),
 				TestContext.Current.CancellationToken
 			);
@@ -518,6 +531,8 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"approve",
 				decision: null,
+				actorName: TestCaseworkerClaims.UserName,
+				actorEmail: TestCaseworkerClaims.UserEmail,
 				User(),
 				TestContext.Current.CancellationToken
 			);
@@ -547,6 +562,7 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"alice-1",
 				"Alice",
+				actorName: null,
 				user,
 				TestContext.Current.CancellationToken
 			);
@@ -568,6 +584,7 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"alice-1",
 				"Alice Example",
+				actorName: null,
 				actor,
 				TestContext.Current.CancellationToken
 			);
@@ -605,6 +622,7 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"carol-1",
 				"Carol",
+				actorName: null,
 				actor,
 				TestContext.Current.CancellationToken
 			);
@@ -632,6 +650,7 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"alice-1",
 				"Alice",
+				actorName: null,
 				actor,
 				TestContext.Current.CancellationToken
 			);
@@ -658,6 +677,7 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"alice-1",
 				"Alice",
+				actorName: null,
 				UserWithoutActorId(),
 				TestContext.Current.CancellationToken
 			);
@@ -682,6 +702,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var result = await BuildService(type)
 			.UnassignAsync(
 				caseRecord.Id,
+				actorName: null,
 				UserWithoutActorId(),
 				TestContext.Current.CancellationToken
 			);
@@ -725,6 +746,7 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"alice-1",
 				"Alice",
+				actorName: null,
 				actor,
 				TestContext.Current.CancellationToken
 			);
@@ -764,7 +786,7 @@ public class CaseServiceTests : IAsyncDisposable
 
 		var actor = UserWithRoles("actor-1", "assign");
 		var result = await BuildService(type)
-			.UnassignAsync(caseRecord.Id, actor, TestContext.Current.CancellationToken);
+			.UnassignAsync(caseRecord.Id, actorName: null, actor, TestContext.Current.CancellationToken);
 
 		var fetched = await GetAsync(caseRecord.Id);
 
@@ -799,6 +821,7 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"alice-1",
 				"Alice",
+				actorName: null,
 				UserWithRoles("actor-1", "assign"),
 				TestContext.Current.CancellationToken
 			);
@@ -815,6 +838,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var result = await BuildService(type)
 			.UnassignAsync(
 				caseRecord.Id,
+				actorName: null,
 				UserWithRoles("actor-1", "assign"),
 				TestContext.Current.CancellationToken
 			);
@@ -848,6 +872,7 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"alice-1",
 				"Alice",
+				actorName: null,
 				UserWithRoles("actor-1", "assign"),
 				TestContext.Current.CancellationToken
 			);
@@ -867,6 +892,7 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"alice-1",
 				"Alice",
+				actorName: null,
 				UserWithRoles("actor-1", "assign"),
 				TestContext.Current.CancellationToken
 			);
@@ -917,6 +943,7 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"alice-1",
 				"Alice",
+				actorName: null,
 				UserWithRoles("actor-1", "assign"),
 				TestContext.Current.CancellationToken
 			);
@@ -939,6 +966,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var result = await BuildService(BuildType())
 			.UnassignAsync(
 				caseRecord.Id,
+				actorName: null,
 				UserWithRoles("actor-1", "assign"),
 				TestContext.Current.CancellationToken
 			);
@@ -957,7 +985,7 @@ public class CaseServiceTests : IAsyncDisposable
 
 		var actor = UserWithRoles("actor-1", "assign");
 		var result = await BuildService(type)
-			.AssignAsync(caseRecord.Id, "   ", null, actor, TestContext.Current.CancellationToken);
+			.AssignAsync(caseRecord.Id, "   ", null, actorName: null, actor, TestContext.Current.CancellationToken);
 
 		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.InvalidAssignment });
 	}
@@ -972,6 +1000,7 @@ public class CaseServiceTests : IAsyncDisposable
 				Ulid.NewUlid().ToString(),
 				"alice-1",
 				"Alice",
+				actorName: null,
 				actor,
 				TestContext.Current.CancellationToken
 			);
@@ -985,7 +1014,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var type = BuildType();
 		var actor = UserWithRoles("actor-1", "assign");
 		var result = await BuildService(type)
-			.UnassignAsync(Ulid.NewUlid().ToString(), actor, TestContext.Current.CancellationToken);
+			.UnassignAsync(Ulid.NewUlid().ToString(), actorName: null, actor, TestContext.Current.CancellationToken);
 
 		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.CaseNotFound });
 	}
@@ -1002,6 +1031,7 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"alice-1",
 				"Alice",
+				actorName: null,
 				actor,
 				TestContext.Current.CancellationToken
 			);
@@ -1030,6 +1060,7 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"carol-1",
 				"Carol",
+				actorName: null,
 				actor,
 				TestContext.Current.CancellationToken
 			);
@@ -1053,7 +1084,7 @@ public class CaseServiceTests : IAsyncDisposable
 
 		var actor = UserWithRoles("actor-2", "assign");
 		var result = await BuildService(type)
-			.UnassignAsync(caseRecord.Id, actor, TestContext.Current.CancellationToken);
+			.UnassignAsync(caseRecord.Id, actorName: null, actor, TestContext.Current.CancellationToken);
 
 		result.IsSuccess.Should().BeTrue();
 		var fetched = await GetAsync(caseRecord.Id);
@@ -1078,7 +1109,7 @@ public class CaseServiceTests : IAsyncDisposable
 
 		var actor = UserWithRoles("actor-1", "assign");
 		var result = await BuildService(type)
-			.UnassignAsync(caseRecord.Id, actor, TestContext.Current.CancellationToken);
+			.UnassignAsync(caseRecord.Id, actorName: null, actor, TestContext.Current.CancellationToken);
 
 		result.IsSuccess.Should().BeTrue();
 		var fetched = await GetAsync(caseRecord.Id);
@@ -1103,7 +1134,7 @@ public class CaseServiceTests : IAsyncDisposable
 
 		var actor = UserWithRoles("alice-1", "standard");
 		var result = await BuildService(type)
-			.UnassignAsync(caseRecord.Id, actor, TestContext.Current.CancellationToken);
+			.UnassignAsync(caseRecord.Id, actorName: null, actor, TestContext.Current.CancellationToken);
 
 		result.IsSuccess.Should().BeTrue();
 		var fetched = await GetAsync(caseRecord.Id);
@@ -1121,7 +1152,6 @@ public class CaseServiceTests : IAsyncDisposable
 				[
 					new Claim("client_id", "test-client"),
 					new Claim("user:nation", "ENGLAND"), new Claim("user:id", "alice-1"),
-					new Claim("user:name", "Alice Example"),
 				],
 				"test"
 			)
@@ -1131,6 +1161,7 @@ public class CaseServiceTests : IAsyncDisposable
 			.AddNoteAsync(
 				caseRecord.Id,
 				"  Spoke to applicant; awaiting evidence.  ",
+				actorName: "Alice Example",
 				actor,
 				TestContext.Current.CancellationToken
 			);
@@ -1159,7 +1190,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var caseRecord = await SeedAsync();
 
 		var result = await BuildService(type)
-			.AddNoteAsync(caseRecord.Id, "   ", User(), TestContext.Current.CancellationToken);
+			.AddNoteAsync(caseRecord.Id, "   ", actorName: null, User(), TestContext.Current.CancellationToken);
 
 		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.InvalidNote });
 		var fetched = await GetAsync(caseRecord.Id);
@@ -1174,11 +1205,118 @@ public class CaseServiceTests : IAsyncDisposable
 
 		var oversized = new string('x', CaseService.MaxNoteLength + 1);
 		var result = await BuildService(type)
-			.AddNoteAsync(caseRecord.Id, oversized, User(), TestContext.Current.CancellationToken);
+			.AddNoteAsync(caseRecord.Id, oversized, actorName: null, User(), TestContext.Current.CancellationToken);
 
 		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.InvalidNote });
 		var fetched = await GetAsync(caseRecord.Id);
 		fetched.Timeline.Should().BeEmpty();
+	}
+
+	// ---------------------- Actor name and email ----------------------
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("   ")]
+	[InlineData("\t\n")]
+	public async Task A_blank_actor_name_is_recorded_as_absent(string actorName)
+	{
+		var type = BuildType();
+		var caseRecord = await SeedAsync();
+
+		var result = await BuildService(type)
+			.AddNoteAsync(caseRecord.Id, "Checked.", actorName, User(), TestContext.Current.CancellationToken);
+
+		result.IsSuccess.Should().BeTrue();
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Timeline.Should().ContainSingle().Which.PerformedByName.Should().BeNull();
+	}
+
+	[Fact]
+	public async Task The_actor_name_is_trimmed_before_it_is_recorded()
+	{
+		var type = BuildType();
+		var caseRecord = await SeedAsync();
+
+		var result = await BuildService(type)
+			.AssignAsync(
+				caseRecord.Id,
+				"alice-1",
+				"Alice Example",
+				actorName: "  Gwŷn Caseworker  ",
+				User(),
+				TestContext.Current.CancellationToken
+			);
+
+		result.IsSuccess.Should().BeTrue();
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Timeline.Should().ContainSingle().Which.PerformedByName.Should().Be("Gwŷn Caseworker");
+	}
+
+	[Theory]
+	[InlineData("assign")]
+	[InlineData("unassign")]
+	[InlineData("note")]
+	[InlineData("action")]
+	public async Task An_actor_name_over_the_limit_is_refused_and_the_case_is_unchanged(string operation)
+	{
+		var type = BuildType(
+			transitions: [new CaseTransition("approve", "Approve", "submitted", "approved")]
+		);
+		var caseRecord = await SeedAsync();
+		var service = BuildService(type);
+		var actorName = new string('x', CaseService.MaxActorNameLength + 1);
+		var ct = TestContext.Current.CancellationToken;
+
+		var result = operation switch
+		{
+			"assign" => await service.AssignAsync(caseRecord.Id, "alice-1", "Alice", actorName, User(), ct),
+			"unassign" => await service.UnassignAsync(caseRecord.Id, actorName, User(), ct),
+			"note" => await service.AddNoteAsync(caseRecord.Id, "Checked.", actorName, User(), ct),
+			_ => await service.ApplyActionAsync(
+				caseRecord.Id, "approve", decision: null, actorName, TestCaseworkerClaims.UserEmail, User(), ct),
+		};
+
+		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.InvalidActor });
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Should().BeEquivalentTo(new { StateId = "submitted", Timeline = Array.Empty<CaseTimelineEntry>(), Version = 0 });
+	}
+
+	[Fact]
+	public async Task An_actor_name_at_the_limit_is_accepted()
+	{
+		var type = BuildType();
+		var caseRecord = await SeedAsync();
+		var actorName = new string('x', CaseService.MaxActorNameLength);
+
+		var result = await BuildService(type)
+			.AddNoteAsync(caseRecord.Id, "Checked.", actorName, User(), TestContext.Current.CancellationToken);
+
+		result.IsSuccess.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task An_actor_email_over_the_limit_is_refused_and_the_case_is_unchanged()
+	{
+		var type = BuildType(
+			transitions: [new CaseTransition("approve", "Approve", "submitted", "approved")]
+		);
+		var caseRecord = await SeedAsync();
+		var actorEmail = new string('x', CaseService.MaxActorEmailLength - "@regulator.example".Length + 1) + "@regulator.example";
+
+		var result = await BuildService(type)
+			.ApplyActionAsync(
+				caseRecord.Id,
+				"approve",
+				decision: null,
+				TestCaseworkerClaims.UserName,
+				actorEmail,
+				User(),
+				TestContext.Current.CancellationToken
+			);
+
+		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.InvalidActor });
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Should().BeEquivalentTo(new { StateId = "submitted", Version = 0 });
 	}
 
 	[Fact]
@@ -1190,6 +1328,7 @@ public class CaseServiceTests : IAsyncDisposable
 			.AddNoteAsync(
 				Ulid.NewUlid().ToString(),
 				"anything",
+				actorName: null,
 				User(),
 				TestContext.Current.CancellationToken
 			);
@@ -1211,6 +1350,7 @@ public class CaseServiceTests : IAsyncDisposable
 			.AddNoteAsync(
 				caseRecord.Id,
 				"Note from a standard user.",
+				actorName: null,
 				standardUser,
 				TestContext.Current.CancellationToken
 			);
@@ -1228,9 +1368,7 @@ public class CaseServiceTests : IAsyncDisposable
 	// ---------------------- Timeline (RA-97) ----------------------
 
 	private static ClaimsPrincipal AuditUser(
-		string userId = "alice-1",
-		string userName = "Alice Example",
-		string userEmail = "alice-1@regulator.example"
+		string userId = "alice-1"
 	) =>
 		new(
 			new ClaimsIdentity(
@@ -1238,8 +1376,6 @@ public class CaseServiceTests : IAsyncDisposable
 					new Claim("client_id", TestCaseworkerClaims.ClientId),
 					new Claim("user:nation", TestCaseworkerClaims.Nation),
 					new Claim("user:id", userId),
-					new Claim("user:name", userName),
-					new Claim("user:email", userEmail),
 				],
 				"test"
 			)
@@ -1265,6 +1401,8 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"withdraw",
 				decision: null,
+				actorName: "Alice Example",
+				actorEmail: "alice-1@regulator.example",
 				AuditUser(),
 				TestContext.Current.CancellationToken
 			);
@@ -1310,6 +1448,8 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"approve",
 				decision: null,
+				actorName: "Alice Example",
+				actorEmail: "alice-1@regulator.example",
 				AuditUser(),
 				TestContext.Current.CancellationToken
 			);
@@ -1335,6 +1475,7 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"carol-1",
 				"Carol Example",
+				actorName: null,
 				actor,
 				TestContext.Current.CancellationToken
 			);
@@ -1375,6 +1516,7 @@ public class CaseServiceTests : IAsyncDisposable
 				caseRecord.Id,
 				"alice-1",
 				"Alice",
+				actorName: null,
 				actor,
 				TestContext.Current.CancellationToken
 			);
@@ -1391,7 +1533,7 @@ public class CaseServiceTests : IAsyncDisposable
 
 		var actor = UserWithRoles("alice-1", "standard");
 		var result = await BuildService(type)
-			.AssignAsync(caseRecord.Id, "   ", "Bob", actor, TestContext.Current.CancellationToken);
+			.AssignAsync(caseRecord.Id, "   ", "Bob", actorName: null, actor, TestContext.Current.CancellationToken);
 
 		result.IsSuccess.Should().BeFalse();
 		var fetched = await GetAsync(caseRecord.Id);
@@ -1410,7 +1552,7 @@ public class CaseServiceTests : IAsyncDisposable
 
 		var actor = UserWithRoles("actor-1", "assign");
 		await BuildService(type)
-			.UnassignAsync(caseRecord.Id, actor, TestContext.Current.CancellationToken);
+			.UnassignAsync(caseRecord.Id, actorName: null, actor, TestContext.Current.CancellationToken);
 
 		var fetched = await GetAsync(caseRecord.Id);
 		fetched.Timeline.Should().BeEquivalentTo(
@@ -1438,7 +1580,7 @@ public class CaseServiceTests : IAsyncDisposable
 
 		var actor = UserWithRoles("actor-1", "assign");
 		await BuildService(type)
-			.UnassignAsync(caseRecord.Id, actor, TestContext.Current.CancellationToken);
+			.UnassignAsync(caseRecord.Id, actorName: null, actor, TestContext.Current.CancellationToken);
 
 		var fetched = await GetAsync(caseRecord.Id);
 		fetched.Timeline.Should().BeEmpty();
@@ -1454,6 +1596,7 @@ public class CaseServiceTests : IAsyncDisposable
 			.AddNoteAsync(
 				caseRecord.Id,
 				"  A note.  ",
+				actorName: "Alice Example",
 				AuditUser(),
 				TestContext.Current.CancellationToken
 			);
@@ -1482,7 +1625,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var caseRecord = await SeedAsync();
 
 		var result = await BuildService(type)
-			.AddNoteAsync(caseRecord.Id, "   ", AuditUser(), TestContext.Current.CancellationToken);
+			.AddNoteAsync(caseRecord.Id, "   ", actorName: "Alice Example", AuditUser(), TestContext.Current.CancellationToken);
 
 		result.IsSuccess.Should().BeFalse();
 		var fetched = await GetAsync(caseRecord.Id);
@@ -1512,6 +1655,7 @@ public class CaseServiceTests : IAsyncDisposable
 		await service.AddNoteAsync(
 			caseRecord.Id,
 			"first",
+			actorName: "Alice Example",
 			AuditUser(),
 			TestContext.Current.CancellationToken
 		);
@@ -1520,6 +1664,7 @@ public class CaseServiceTests : IAsyncDisposable
 			caseRecord.Id,
 			"alice-1",
 			"Alice Example",
+			actorName: "Alice Example",
 			AuditUser(),
 			TestContext.Current.CancellationToken
 		);
@@ -1528,6 +1673,8 @@ public class CaseServiceTests : IAsyncDisposable
 			caseRecord.Id,
 			"approve",
 			decision: null,
+			actorName: "Alice Example",
+			actorEmail: "alice-1@regulator.example",
 			AuditUser(),
 			TestContext.Current.CancellationToken
 		);

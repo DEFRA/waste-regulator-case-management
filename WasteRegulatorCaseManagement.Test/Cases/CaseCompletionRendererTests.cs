@@ -10,6 +10,12 @@ public sealed class CaseCompletionRendererTests
 {
 	private static readonly DateTime s_occurredAt = new(2026, 11, 26, 12, 0, 0, DateTimeKind.Utc);
 
+	private static readonly CompletionActor s_actor = new(
+		TestCaseworkerClaims.UserId,
+		TestCaseworkerClaims.UserName,
+		TestCaseworkerClaims.UserEmail
+	);
+
 	[Fact]
 	public void Build_renders_placeholders_for_a_declared_terminal_state()
 	{
@@ -21,7 +27,7 @@ public sealed class CaseCompletionRendererTests
 			template,
 			"ACCEPTED",
 			decision: null,
-			TestCaseworkerClaims.Principal(),
+			s_actor,
 			s_occurredAt
 		);
 
@@ -32,6 +38,8 @@ public sealed class CaseCompletionRendererTests
 		envelope.Payload["status"].AsString.Should().Be("Accepted");
 		envelope.Payload["reason"].Should().Be(BsonNull.Value);
 		envelope.Payload["user"]["id"].AsString.Should().Be(TestCaseworkerClaims.UserId);
+		envelope.Payload["user"]["name"].AsString.Should().Be(TestCaseworkerClaims.UserName);
+		envelope.Payload["user"]["email"].AsString.Should().Be(TestCaseworkerClaims.UserEmail);
 	}
 
 	[Fact]
@@ -45,7 +53,7 @@ public sealed class CaseCompletionRendererTests
 			template,
 			"CANCELLED",
 			new Dictionary<string, string> { ["reason"] = "Duplicate submission" },
-			TestCaseworkerClaims.Principal(),
+			s_actor,
 			s_occurredAt
 		);
 
@@ -63,7 +71,7 @@ public sealed class CaseCompletionRendererTests
 				CsocTemplate(),
 				"UNKNOWN",
 				null,
-				TestCaseworkerClaims.Principal(),
+				s_actor,
 				s_occurredAt
 			);
 

@@ -46,14 +46,21 @@ internal sealed class CaseOpenApiExampleTransformer : IOpenApiDocumentTransforme
                 }
                 """),
 
-			["ApplyCaseAction"] = JsonNode.Parse(
-				"""{ "decision": { "reason": "Submitted against the wrong obligation year." } }"""),
+			// The CSoC completion event renders the actor's name and email, so
+			// the action example must carry both or Try it out fails with 400.
+			["ApplyCaseAction"] = JsonNode.Parse("""
+                {
+                    "decision": { "reason": "Submitted against the wrong obligation year." },
+                    "actorName": "Jane Smith",
+                    "actorEmail": "jane.smith@example.com"
+                }
+                """),
 
 			["AssignCase"] = JsonNode.Parse(
-				"""{ "assigneeId": "caseworker-abc123", "assigneeName": "Jane Smith" }"""),
+				"""{ "assigneeId": "caseworker-abc123", "assigneeName": "Jane Smith", "actorName": "Jane Smith" }"""),
 
 			["AddCaseNote"] = JsonNode.Parse(
-				"""{ "text": "Organisation details verified against Companies House. All directors confirmed active." }"""),
+				"""{ "text": "Organisation details verified against Companies House. All directors confirmed active.", "actorName": "Jane Smith" }"""),
 		};
 
 	public Task TransformAsync(

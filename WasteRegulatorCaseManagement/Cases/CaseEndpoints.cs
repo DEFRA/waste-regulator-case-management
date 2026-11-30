@@ -34,10 +34,12 @@ public static class CaseEndpoints
 	// explicit cap an attacker can POST arbitrarily large payloads and
 	// force in-memory JSON / BSON parsing before any size guard fires.
 	// The caps are deliberately generous for the legitimate use cases
-	// (a real submission payload is well under 1 MB; a note is well under
-	// 100 KB; status / assign carry just a couple of small string fields).
+	// (a real submission payload is well under 1 MB; a note or an action's
+	// decision is well under 100 KB; assign / unassign carry just a couple
+	// of small string fields).
 	public const long MaxSubmitBodyBytes = 1 * 1024 * 1024; // 1 MB
 	public const long MaxNoteBodyBytes = 100 * 1024; // 100 KB
+	public const long MaxActionBodyBytes = 100 * 1024; // 100 KB
 	public const long MaxAssignBodyBytes = 10 * 1024; // 10 KB
 
 	[ExcludeFromCodeCoverage]
@@ -108,6 +110,7 @@ public static class CaseEndpoints
 			.ProducesProblem(StatusCodes.Status404NotFound)
 			.ProducesProblem(StatusCodes.Status409Conflict)
 			.ProducesProblem(StatusCodes.Status502BadGateway)
+			.WithMetadata(new RequestSizeLimitAttribute(MaxActionBodyBytes))
 			.RequireAuthorization();
 
 		group
@@ -135,10 +138,12 @@ public static class CaseEndpoints
 				"Removes the case's assignee. Unassigning a case with no assignee changes nothing and returns "
 					+ "`X-Idempotent-Replay: true`. A concluded case cannot be unassigned and returns 409."
 			)
+			.ProducesProblem(StatusCodes.Status400BadRequest)
 			.ProducesProblem(StatusCodes.Status401Unauthorized)
 			.ProducesProblem(StatusCodes.Status403Forbidden)
 			.ProducesProblem(StatusCodes.Status404NotFound)
 			.ProducesProblem(StatusCodes.Status409Conflict)
+			.WithMetadata(new RequestSizeLimitAttribute(MaxAssignBodyBytes))
 			.RequireAuthorization();
 
 		group
@@ -186,9 +191,6 @@ public static class CaseEndpoints
 					: AbsentValue,
 				["caller.user_id"] = req.Headers.TryGetValue("x-cdp-user-id", out var uid)
 					? uid.ToString()
-					: AbsentValue,
-				["caller.user_name"] = req.Headers.TryGetValue("x-cdp-user-name", out var uname)
-					? uname.ToString()
 					: AbsentValue,
 				["http.request.mime_type"] = req.ContentType ?? AbsentValue,
 				["http.request.body.bytes"] = req.ContentLength?.ToString() ?? AbsentValue,
@@ -448,6 +450,8 @@ public static class CaseEndpoints
 			id,
 			actionId,
 			decision,
+			actorName: body?.ActorName,
+			actorEmail: body?.ActorEmail,
 			httpContext.User,
 			cancellationToken
 		);
@@ -474,6 +478,7 @@ public static class CaseEndpoints
 			id,
 			body.AssigneeId,
 			body.AssigneeName,
+			body.ActorName,
 			httpContext.User,
 			cancellationToken
 		);
@@ -486,12 +491,18 @@ public static class CaseEndpoints
 
 	internal static async Task<Results<Ok<CaseResponse>, NotFound, ProblemHttpResult>> Unassign(
 		[FromRoute, Description("Case id.")] string id,
+		UnassignCaseRequest? body,
 		HttpContext httpContext,
 		[FromServices] ICaseService engine,
 		CancellationToken cancellationToken
 	)
 	{
-		var result = await engine.UnassignAsync(id, httpContext.User, cancellationToken);
+		var result = await engine.UnassignAsync(
+			id,
+			actorName: body?.ActorName,
+			httpContext.User,
+			cancellationToken
+		);
 		if (result.IsIdempotentReplay)
 		{
 			httpContext.Response.Headers[IdempotentReplayHeader] = "true";
@@ -518,6 +529,7 @@ public static class CaseEndpoints
 		var result = await engine.AddNoteAsync(
 			id,
 			body.Text,
+			body.ActorName,
 			httpContext.User,
 			cancellationToken
 		);
@@ -541,6 +553,7 @@ public static class CaseEndpoints
 			or CaseActionFailureCode.InvalidTransition
 			or CaseActionFailureCode.InvalidAssignment
 			or CaseActionFailureCode.InvalidNote
+			or CaseActionFailureCode.InvalidActor
 			or CaseActionFailureCode.MissingDecisionField
 			or CaseActionFailureCode.InvalidCompletionEvent => TypedResults.Problem(
 				title: "Invalid action",

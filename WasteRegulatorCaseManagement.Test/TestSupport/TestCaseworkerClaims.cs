@@ -17,8 +17,6 @@ public static class TestCaseworkerClaims
 		new("client_id", ClientId),
 		new("user:nation", Nation),
 		new("user:id", UserId),
-		new("user:email", UserEmail),
-		new("user:name", UserName),
 	];
 
 	public static ClaimsPrincipal Principal(string? userIdOverride = null)
@@ -37,8 +35,6 @@ public static class TestCaseworkerClaims
 	{
 		client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultHeaderName, ClientId);
 		client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultUserIdHeaderName, UserId);
-		client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultUserNameHeaderName, UserName);
-		client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultEmailHeaderName, UserEmail);
 		client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultNationHeaderName, Nation);
 	}
 }
