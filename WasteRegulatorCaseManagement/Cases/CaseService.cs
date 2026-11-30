@@ -362,9 +362,7 @@ public sealed class CaseService : ICaseService
 					template,
 					transition.ToStateId,
 					decision,
-					actorName,
-					actorEmail,
-					user,
+					new CompletionActor(user.FindFirstValue("user:id"), actorName, actorEmail),
 					now
 				);
 			}

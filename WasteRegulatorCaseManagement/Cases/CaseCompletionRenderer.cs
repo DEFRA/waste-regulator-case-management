@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using MongoDB.Bson;
 using WasteRegulatorCaseManagement.AuditEvents;
 
@@ -11,9 +10,7 @@ internal static class CaseCompletionRenderer
 		ICaseTemplate template,
 		string terminalStateId,
 		IReadOnlyDictionary<string, string>? decision,
-		string? actorName,
-		string? actorEmail,
-		ClaimsPrincipal user,
+		CompletionActor actor,
 		DateTime occurredAt
 	)
 	{
@@ -25,9 +22,9 @@ internal static class CaseCompletionRenderer
 
 		var values = new Dictionary<string, string?>
 		{
-			["actor.id"] = user.FindFirstValue("user:id"),
-			["actor.email"] = actorEmail,
-			["actor.name"] = actorName,
+			["actor.id"] = actor.Id,
+			["actor.email"] = actor.Email,
+			["actor.name"] = actor.Name,
 			["state.callbackStatus"] = terminalState.DisplayName,
 			["state.id"] = terminalState.Id,
 		};
