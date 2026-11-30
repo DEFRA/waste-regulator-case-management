@@ -34,10 +34,12 @@ public static class CaseEndpoints
 	// explicit cap an attacker can POST arbitrarily large payloads and
 	// force in-memory JSON / BSON parsing before any size guard fires.
 	// The caps are deliberately generous for the legitimate use cases
-	// (a real submission payload is well under 1 MB; a note is well under
-	// 100 KB; status / assign carry just a couple of small string fields).
+	// (a real submission payload is well under 1 MB; a note or an action's
+	// decision is well under 100 KB; status / assign carry just a couple
+	// of small string fields).
 	public const long MaxSubmitBodyBytes = 1 * 1024 * 1024; // 1 MB
 	public const long MaxNoteBodyBytes = 100 * 1024; // 100 KB
+	public const long MaxActionBodyBytes = 100 * 1024; // 100 KB
 	public const long MaxAssignBodyBytes = 10 * 1024; // 10 KB
 
 	[ExcludeFromCodeCoverage]
@@ -108,6 +110,7 @@ public static class CaseEndpoints
 			.ProducesProblem(StatusCodes.Status404NotFound)
 			.ProducesProblem(StatusCodes.Status409Conflict)
 			.ProducesProblem(StatusCodes.Status502BadGateway)
+			.WithMetadata(new RequestSizeLimitAttribute(MaxActionBodyBytes))
 			.RequireAuthorization();
 
 		group

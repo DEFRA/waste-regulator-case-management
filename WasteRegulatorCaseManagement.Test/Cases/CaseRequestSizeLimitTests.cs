@@ -31,6 +31,7 @@ public class CaseRequestSizeLimitTests
 	public static IEnumerable<TheoryDataRow<string, long>> EndpointSizeCases() => new TheoryDataRow<string, long>[]
 	{
 		new("SubmitCase",                          CaseEndpoints.MaxSubmitBodyBytes)             { TestDisplayName = "Submit"                },
+		new("ApplyCaseAction",                     CaseEndpoints.MaxActionBodyBytes)             { TestDisplayName = "ApplyAction"           },
 		new("AssignCase",                          CaseEndpoints.MaxAssignBodyBytes)             { TestDisplayName = "Assign"                },
 		new("AddCaseNote",                         CaseEndpoints.MaxNoteBodyBytes)               { TestDisplayName = "AddNote"               }
 	};
