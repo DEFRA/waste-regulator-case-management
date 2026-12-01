@@ -28,16 +28,16 @@ public sealed class RequiredConfigHealthCheck(IConfiguration configuration, IHos
 		{
 			if (
 				string.IsNullOrWhiteSpace(
-					configuration.GetValue<string>("AUTH_API_KEY:MANAGEMENT_FE")
+					configuration.GetValue<string>("AUTH_SHARED_SECRET:MANAGEMENT_FE")
 				)
 			)
-				missing.Add("AUTH_API_KEY__MANAGEMENT_FE");
+				missing.Add("AUTH_SHARED_SECRET__MANAGEMENT_FE");
 			if (
 				string.IsNullOrWhiteSpace(
-					configuration.GetValue<string>("AUTH_API_KEY:CASE_INTAKE")
+					configuration.GetValue<string>("AUTH_SHARED_SECRET:CASE_INTAKE")
 				)
 			)
-				missing.Add("AUTH_API_KEY__CASE_INTAKE");
+				missing.Add("AUTH_SHARED_SECRET__CASE_INTAKE");
 		}
 
 		return Task.FromResult(

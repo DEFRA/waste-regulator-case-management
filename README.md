@@ -166,8 +166,8 @@ per-environment list — the tables below summarise it.
 
 | Variable | Secret? | Description |
 | --- | --- | --- |
-| `AUTH_API_KEY__CASE_INTAKE` | Yes | The API key the Case Intake Processor must send in `x-cdp-auth-key` |
-| `AUTH_API_KEY__MANAGEMENT_FE` | Yes | The API key the regulator frontend must send in `x-cdp-auth-key` |
+| `AUTH_SHARED_SECRET__CASE_INTAKE` | Yes | The API key the Case Intake Processor must send in `x-cdp-auth-key` |
+| `AUTH_SHARED_SECRET__MANAGEMENT_FE` | Yes | The API key the regulator frontend must send in `x-cdp-auth-key` |
 | `Auth__CaseIntakeClientId` | No | Expected `x-cdp-client-id` on inbound calls from the Case Intake Processor (default `case-intake-processor`) |
 | `Auth__ManagementFeClientId` | No | Expected `x-cdp-client-id` on inbound calls from the regulator frontend (default `frontend`) — must differ from `Auth__CaseIntakeClientId` or the service throws at first request |
 
@@ -210,8 +210,8 @@ is registered) but required in every other environment.
 ### Example local/testing values
 
 ```bash
-AUTH_API_KEY__CASE_INTAKE=local-fake-case-intake-api-key-do-not-use
-AUTH_API_KEY__MANAGEMENT_FE=local-fake-managementfe-api-key-do-not-use
+AUTH_SHARED_SECRET__CASE_INTAKE=local-fake-case-intake-api-key-do-not-use
+AUTH_SHARED_SECRET__MANAGEMENT_FE=local-fake-managementfe-api-key-do-not-use
 NOTIFY_API_KEY=local-dev-not-a-real-notify-key
 ```
 

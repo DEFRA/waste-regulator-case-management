@@ -229,8 +229,8 @@ public class ClientIdAuthenticationTests
 		await using var factory = new BareFactory(
 			configOverrides: new Dictionary<string, string?>
 			{
-				["AUTH_API_KEY:MANAGEMENT_FE"] = ApiKey,
-				["AUTH_API_KEY:CASE_INTAKE"] = OtherApiKey,
+				["AUTH_SHARED_SECRET:MANAGEMENT_FE"] = ApiKey,
+				["AUTH_SHARED_SECRET:CASE_INTAKE"] = OtherApiKey,
 				["Auth:CaseIntakeClientId"] = "frontend", // collides with ManagementFe's default clientId
 			}
 		);
@@ -511,7 +511,7 @@ public class ClientIdAuthenticationTests
 }
 
 /// <summary>
-/// Proves AUTH_API_KEY__MANAGEMENT_FE / AUTH_API_KEY__CASE_INTAKE actually
+/// Proves AUTH_SHARED_SECRET__MANAGEMENT_FE / AUTH_SHARED_SECRET__CASE_INTAKE actually
 /// bind through the REAL EnvironmentVariablesConfigurationProvider (which
 /// rewrites "__" to ":" while loading), not just through a hand-built
 /// config-key dictionary. Reading them with the literal double-underscore
@@ -533,15 +533,15 @@ public class ClientIdAuthenticationEnvVarTests
 	[Fact]
 	public async Task ApiKeys_bind_from_real_double_underscore_environment_variables()
 	{
-		var previousFe = Environment.GetEnvironmentVariable("AUTH_API_KEY__MANAGEMENT_FE");
-		var previousCaseIntake = Environment.GetEnvironmentVariable("AUTH_API_KEY__CASE_INTAKE");
+		var previousFe = Environment.GetEnvironmentVariable("AUTH_SHARED_SECRET__MANAGEMENT_FE");
+		var previousCaseIntake = Environment.GetEnvironmentVariable("AUTH_SHARED_SECRET__CASE_INTAKE");
 		try
 		{
 			Environment.SetEnvironmentVariable(
-				"AUTH_API_KEY__MANAGEMENT_FE",
+				"AUTH_SHARED_SECRET__MANAGEMENT_FE",
 				ManagementFeApiKey
 			);
-			Environment.SetEnvironmentVariable("AUTH_API_KEY__CASE_INTAKE", CaseIntakeApiKey);
+			Environment.SetEnvironmentVariable("AUTH_SHARED_SECRET__CASE_INTAKE", CaseIntakeApiKey);
 
 			// No configOverrides/apiKeys bypass here — this factory boots
 			// exactly as a real deployment would. environment MUST be
@@ -570,8 +570,8 @@ public class ClientIdAuthenticationEnvVarTests
 		}
 		finally
 		{
-			Environment.SetEnvironmentVariable("AUTH_API_KEY__MANAGEMENT_FE", previousFe);
-			Environment.SetEnvironmentVariable("AUTH_API_KEY__CASE_INTAKE", previousCaseIntake);
+			Environment.SetEnvironmentVariable("AUTH_SHARED_SECRET__MANAGEMENT_FE", previousFe);
+			Environment.SetEnvironmentVariable("AUTH_SHARED_SECRET__CASE_INTAKE", previousCaseIntake);
 		}
 	}
 }

@@ -43,8 +43,8 @@ Create via the CDP self-service portal under the service's "secrets" tab:
 
 | Secret               | Notes                                                                                                                    |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `AUTH_API_KEY__MANAGEMENT_FE` | The API key the regulator frontend sends in `x-cdp-auth-key` (see [Caller API keys](#caller-api-keys) below). **Required in all non-Development environments.** The service will reject every authenticated request with `401` until at least one caller's key is set. Generate with `openssl rand -base64 32`. |
-| `AUTH_API_KEY__CASE_INTAKE` | The API key the Case Intake Processor sends in `x-cdp-auth-key` (see [Caller API keys](#caller-api-keys) below). **Required in all non-Development environments.** Distinct from `AUTH_API_KEY__MANAGEMENT_FE` — each caller has its own key so one can be rotated or revoked without touching the other (RA-345). Generate with `openssl rand -base64 32`. |
+| `AUTH_SHARED_SECRET__MANAGEMENT_FE` | The API key the regulator frontend sends in `x-cdp-auth-key` (see [Caller API keys](#caller-api-keys) below). **Required in all non-Development environments.** The service will reject every authenticated request with `401` until at least one caller's key is set. Generate with `openssl rand -base64 32`. |
+| `AUTH_SHARED_SECRET__CASE_INTAKE` | The API key the Case Intake Processor sends in `x-cdp-auth-key` (see [Caller API keys](#caller-api-keys) below). **Required in all non-Development environments.** Distinct from `AUTH_SHARED_SECRET__MANAGEMENT_FE` — each caller has its own key so one can be rotated or revoked without touching the other (RA-345). Generate with `openssl rand -base64 32`. |
 | `NOTIFY_API_KEY`     | GOV.UK Notify API key. Only takes effect when the `Notify__Enabled` master switch is `true` (RA-422; default `false`, set per environment in cdp-app-config). With the flag off — the default in every environment — the no-op client is registered, so no email is sent regardless of this key. With the flag on but this key absent, the service boots with a no-op Notify client (notifications logged, not sent). Even with the flag on and this key set, dev and localhost suppress sending regardless — see [Notify sending by environment](#notify-sending-by-environment). |
 
 ## Notify sending by environment
@@ -99,7 +99,7 @@ with `401`.
 | Header            | Description |
 | ----------------- | ----------- |
 | `x-cdp-client-id` | The clientId the caller asserts (each caller sets this from its own config). The `x-cdp-` prefix matches this scheme's other trust headers by convention only — this value is *not* injected or verified by CDP itself, which is exactly why the API key exists. |
-| `x-cdp-auth-key`  | The API key registered for the asserted `x-cdp-client-id` (`AUTH_API_KEY__MANAGEMENT_FE` or `AUTH_API_KEY__CASE_INTAKE`). Not `x-api-key`, which the CDP API gateway uses for developer API keys. |
+| `x-cdp-auth-key`  | The API key registered for the asserted `x-cdp-client-id` (`AUTH_SHARED_SECRET__MANAGEMENT_FE` or `AUTH_SHARED_SECRET__CASE_INTAKE`). Not `x-api-key`, which the CDP API gateway uses for developer API keys. |
 
 The key is a credential: callers must keep it out of logs and traces. Nation
 scopes every caseworker route (`ENGLAND`, `WALES`, `SCOTLAND` or `N_IRELAND`;
