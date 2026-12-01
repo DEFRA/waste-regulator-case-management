@@ -118,7 +118,7 @@ public class ClientIdAuthenticationHandler(
 			// API keys configured. Emit a single warning per process
 			// so the downgrade is visible without spamming the log.
 			Logger.LogWarning(
-				"ClientIdAuthentication: no ApiKeys configured — operating in header-trust mode. This is allowed only because the host environment is '{Environment}'. Set AUTH_API_KEY__MANAGEMENT_FE / AUTH_API_KEY__CASE_INTAKE in any non-Development deployment.",
+				"ClientIdAuthentication: no ApiKeys configured — operating in header-trust mode. This is allowed only because the host environment is '{Environment}'. Set AUTH_SHARED_SECRET__MANAGEMENT_FE / AUTH_SHARED_SECRET__CASE_INTAKE in any non-Development deployment.",
 				hostEnvironment.EnvironmentName
 			);
 		}

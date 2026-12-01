@@ -28,8 +28,8 @@ request:
           ? bru.getEnvVar("caseIntakeClientId")
           : bru.getEnvVar("frontendClientId");
         const callerApiKey = isCaseIntake
-          ? bru.getEnvVar("AUTH_API_KEY__CASE_INTAKE")
-          : bru.getEnvVar("AUTH_API_KEY__MANAGEMENT_FE");
+          ? bru.getEnvVar("AUTH_SHARED_SECRET__CASE_INTAKE")
+          : bru.getEnvVar("AUTH_SHARED_SECRET__MANAGEMENT_FE");
         const userId = isCaseIntake ? "" : bru.getEnvVar("userId");
         const nation = isCaseIntake ? "" : bru.getEnvVar("userNation");
 
@@ -58,8 +58,8 @@ docs:
     | Variable | Value |
     | --- | --- |
     | `CDP_API_KEY` | A [CDP developer API key](https://portal.cdp-int.defra.cloud/documentation/how-to/developer-api-key.md) |
-    | `AUTH_API_KEY__CASE_INTAKE` | The service's Case Intake API key in dev |
-    | `AUTH_API_KEY__MANAGEMENT_FE` | The service's regulator frontend API key in dev |
+    | `AUTH_SHARED_SECRET__CASE_INTAKE` | The service's Case Intake API key in dev |
+    | `AUTH_SHARED_SECRET__MANAGEMENT_FE` | The service's regulator frontend API key in dev |
 
     ## How requests are authenticated
 

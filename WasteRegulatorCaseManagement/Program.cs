@@ -247,8 +247,8 @@ static IReadOnlyDictionary<string, string> BuildApiKeys(IConfiguration config)
 	var map = new Dictionary<string, string>(StringComparer.Ordinal);
 	// Config-key form, NOT the literal env var name: EnvironmentVariablesConfigurationProvider
 	// rewrites "__" to ":" while loading, so the real env var
-	// AUTH_API_KEY__MANAGEMENT_FE is stored under config key
-	// "AUTH_API_KEY:MANAGEMENT_FE" — a GetValue call using the literal
+	// AUTH_SHARED_SECRET__MANAGEMENT_FE is stored under config key
+	// "AUTH_SHARED_SECRET:MANAGEMENT_FE" — a GetValue call using the literal
 	// double-underscore string never matches it.
 	AddCallerApiKey(
 		map,
@@ -256,7 +256,7 @@ static IReadOnlyDictionary<string, string> BuildApiKeys(IConfiguration config)
 		callerName: "ManagementFe",
 		clientIdKey: "Auth:ManagementFeClientId",
 		clientIdDefault: "frontend",
-		apiKeyKey: "AUTH_API_KEY:MANAGEMENT_FE"
+		apiKeyKey: "AUTH_SHARED_SECRET:MANAGEMENT_FE"
 	);
 	AddCallerApiKey(
 		map,
@@ -264,7 +264,7 @@ static IReadOnlyDictionary<string, string> BuildApiKeys(IConfiguration config)
 		callerName: "CaseIntake",
 		clientIdKey: CaseIntakePolicy.ClientIdKey,
 		clientIdDefault: CaseIntakePolicy.DefaultClientId,
-		apiKeyKey: "AUTH_API_KEY:CASE_INTAKE"
+		apiKeyKey: "AUTH_SHARED_SECRET:CASE_INTAKE"
 	);
 	return map;
 }
