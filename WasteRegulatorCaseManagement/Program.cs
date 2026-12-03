@@ -200,7 +200,12 @@ static void ConfigureAnalytics(IServiceCollection services, IConfiguration confi
 [ExcludeFromCodeCoverage]
 static void ConfigureAuth(IServiceCollection services, IConfiguration configuration)
 {
-	services.AddAuthentication(ClientIdDefaults.AuthenticationScheme).AddClientId();
+	// ClientId stays the default scheme for the case endpoints. AwsWebIdentity
+	// is used only where a policy names it: /health/secure.
+	services
+		.AddAuthentication(ClientIdDefaults.AuthenticationScheme)
+		.AddClientId()
+		.AddAwsWebIdentity();
 
 	// Bind options lazily via PostConfigure so test fixtures that add
 	// config via WebApplicationFactory.ConfigureAppConfiguration (which
@@ -224,6 +229,7 @@ static void ConfigureAuth(IServiceCollection services, IConfiguration configurat
 		);
 
 	services.AddAuthorization(options =>
+	{
 		options.AddPolicy(
 			CaseIntakePolicy.Name,
 			policy =>
@@ -234,8 +240,15 @@ static void ConfigureAuth(IServiceCollection services, IConfiguration configurat
 						CaseIntakePolicy.DefaultClientId
 					)
 				)
-		)
-	);
+		);
+		options.AddPolicy(
+			SecureHealthPolicy.Name,
+			policy =>
+				policy
+					.AddAuthenticationSchemes(AwsWebIdentityDefaults.AuthenticationScheme)
+					.RequireAuthenticatedUser()
+		);
+	});
 }
 
 // Per-caller API keys, keyed by the clientId each caller is expected to
@@ -644,6 +657,11 @@ static void ConfigureEndpoints(WebApplication app)
 		options.RoutePrefix = "documentation";
 		options.SpecUrl = "/openapi/v1.json";
 	});
+
+	// Token-protected health endpoint: confirms the caller holds a valid AWS
+	// STS GetWebIdentityToken token. Separate from /health and /health/ready,
+	// which stay anonymous, and runs no health checks.
+	app.MapSecureHealthEndpoints();
 
 	app.MapCaseFrameworkEndpoints();
 }
