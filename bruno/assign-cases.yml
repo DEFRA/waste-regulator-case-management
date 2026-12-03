@@ -1,0 +1,22 @@
+info:
+  name: Bulk assign cases
+  type: http
+  seq: 11
+http:
+  method: POST
+  url: "{{baseUrl}}/cases/assign"
+  auth: inherit
+  body:
+    type: json
+    data: |-
+      {
+        "caseIds": [
+          "{{caseId}}"
+        ],
+        "assigneeId": "{{userId}}",
+        "assigneeName": "{{userName}}",
+        "actorName": "{{userName}}",
+        "onlyIfUnassigned": true
+      }
+settings:
+  encodeUrl: true

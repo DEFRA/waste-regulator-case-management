@@ -42,6 +42,7 @@ public class OpenApiEndpointTests
 	[Theory]
 	[InlineData("SubmitCase")]
 	[InlineData("AssignCase")]
+	[InlineData("AssignCases")]
 	[InlineData("AddCaseNote")]
 	[InlineData("ApplyCaseAction")]
 	public async Task Request_body_example_is_present_for_known_operation(string operationId)

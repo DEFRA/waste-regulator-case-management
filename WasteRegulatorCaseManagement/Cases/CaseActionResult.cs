@@ -25,6 +25,11 @@ public enum CaseActionFailureCode
 	InvalidAssignment,
 
 	/// <summary>
+	/// The case already has an assignee and the caller required it to be unassigned.
+	/// </summary>
+	AlreadyAssigned,
+
+	/// <summary>
 	/// A request to add a note was structurally invalid (e.g. blank text or
 	/// over the size limit).
 	/// </summary>

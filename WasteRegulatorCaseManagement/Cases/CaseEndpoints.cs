@@ -41,6 +41,7 @@ public static class CaseEndpoints
 	public const long MaxNoteBodyBytes = 100 * 1024; // 100 KB
 	public const long MaxActionBodyBytes = 100 * 1024; // 100 KB
 	public const long MaxAssignBodyBytes = 10 * 1024; // 10 KB
+	public const long MaxBulkAssignBodyBytes = 25 * 1024; // 25 KB
 
 	[ExcludeFromCodeCoverage]
 	public static IEndpointRouteBuilder MapCaseFrameworkEndpoints(
@@ -111,6 +112,24 @@ public static class CaseEndpoints
 			.ProducesProblem(StatusCodes.Status409Conflict)
 			.ProducesProblem(StatusCodes.Status502BadGateway)
 			.WithMetadata(new RequestSizeLimitAttribute(MaxActionBodyBytes))
+			.RequireAuthorization();
+
+		group
+			.MapPost("/assign", AssignMany)
+			.WithName("AssignCases")
+			.WithSummary("Assign multiple cases to a caseworker")
+			.WithDescription(
+				"Assigns up to 100 cases in one request, applying each case in its own transaction. "
+					+ "When `onlyIfUnassigned` is true, cases that already have an assignee are left unchanged "
+					+ "and reported in `failed` with reason `already_assigned`. Missing or cross-nation cases are "
+					+ "reported as `not_found`, concluded cases as `terminal_state`, and concurrent update races "
+					+ "as `concurrency_conflict`."
+			)
+			.ProducesProblem(StatusCodes.Status400BadRequest)
+			.ProducesProblem(StatusCodes.Status401Unauthorized)
+			.ProducesProblem(StatusCodes.Status403Forbidden)
+			.DisableValidation()
+			.WithMetadata(new RequestSizeLimitAttribute(MaxBulkAssignBodyBytes))
 			.RequireAuthorization();
 
 		group
@@ -466,14 +485,6 @@ public static class CaseEndpoints
 		CancellationToken cancellationToken
 	)
 	{
-		if (string.IsNullOrWhiteSpace(body.AssigneeId))
-		{
-			return BadRequest(
-				InvalidRequestTitle,
-				"'assigneeId' is required and must be a non-empty string."
-			);
-		}
-
 		var result = await engine.AssignAsync(
 			id,
 			body.AssigneeId,
@@ -487,6 +498,37 @@ public static class CaseEndpoints
 			httpContext.Response.Headers[IdempotentReplayHeader] = "true";
 		}
 		return ToHttpResult(result, engine);
+	}
+
+	internal static async Task<Results<Ok<BulkAssignCasesResponse>, ProblemHttpResult>> AssignMany(
+		BulkAssignCasesRequest body,
+		HttpContext httpContext,
+		[FromServices] ICaseService engine,
+		CancellationToken cancellationToken
+	)
+	{
+		var command = new BulkAssignCommand(
+			body.CaseIds,
+			body.AssigneeId,
+			body.AssigneeName,
+			body.ActorName,
+			body.OnlyIfUnassigned
+		);
+
+		var result = await engine.AssignManyAsync(command, httpContext.User, cancellationToken);
+		if (!result.IsSuccess)
+		{
+			return FailureProblem(result.FailureCode, result.Message);
+		}
+
+		var assigned = result
+			.Assigned.Select(c => CaseWireProjection.ToListItemResponse(engine.Project(c)))
+			.ToList();
+		var failed = result
+			.Failed.Select(f => new BulkAssignCaseFailureResponse(f.CaseId, f.Reason, f.Message))
+			.ToList();
+
+		return TypedResults.Ok(new BulkAssignCasesResponse(assigned, failed));
 	}
 
 	internal static async Task<Results<Ok<CaseResponse>, NotFound, ProblemHttpResult>> Unassign(
@@ -549,6 +591,16 @@ public static class CaseEndpoints
 		return result.FailureCode switch
 		{
 			CaseActionFailureCode.CaseNotFound => TypedResults.NotFound(),
+			_ => FailureProblem(result.FailureCode, result.Message),
+		};
+	}
+
+	private static ProblemHttpResult FailureProblem(
+		CaseActionFailureCode? failureCode,
+		string? message
+	) =>
+		failureCode switch
+		{
 			CaseActionFailureCode.UnknownAction
 			or CaseActionFailureCode.InvalidTransition
 			or CaseActionFailureCode.InvalidAssignment
@@ -557,30 +609,29 @@ public static class CaseEndpoints
 			or CaseActionFailureCode.MissingDecisionField
 			or CaseActionFailureCode.InvalidCompletionEvent => TypedResults.Problem(
 				title: "Invalid action",
-				detail: result.Message,
+				detail: message,
 				statusCode: StatusCodes.Status400BadRequest
 			),
 			CaseActionFailureCode.NotAuthorized => TypedResults.Problem(
 				title: "Not authorised",
-				detail: result.Message,
+				detail: message,
 				statusCode: StatusCodes.Status403Forbidden
 			),
 			CaseActionFailureCode.MissingActorIdentity => TypedResults.Problem(
 				title: "Authentication required",
-				detail: result.Message,
+				detail: message,
 				statusCode: StatusCodes.Status401Unauthorized
 			),
 			CaseActionFailureCode.TerminalState
 			or CaseActionFailureCode.ConcurrencyConflict => TypedResults.Problem(
 				title: "Action not allowed",
-				detail: result.Message,
+				detail: message,
 				statusCode: StatusCodes.Status409Conflict
 			),
 			_ => TypedResults.Problem(
-				detail: result.Message,
+				detail: message,
 				statusCode: StatusCodes.Status400BadRequest
 			),
 		};
-	}
 
 }

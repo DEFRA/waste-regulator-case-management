@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Claims;
 using MongoDB.Driver;
 using WasteRegulatorCaseManagement.AuditEvents;
@@ -63,6 +64,18 @@ public interface ICaseService
 		string assigneeId,
 		string? assigneeName,
 		string? actorName,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken = default
+	);
+
+	/// <summary>
+	/// Assign up to <see cref="CaseService.MaxBulkAssignCount"/> cases to one
+	/// caseworker. Validates the request up front, then processes each
+	/// deduplicated case in its own transaction so eligible cases succeed
+	/// even when others fail.
+	/// </summary>
+	Task<BulkAssignResult> AssignManyAsync(
+		BulkAssignCommand command,
 		ClaimsPrincipal user,
 		CancellationToken cancellationToken = default
 	);
@@ -442,6 +455,8 @@ public sealed class CaseService : ICaseService
 		AppendTimelineEntry(caseRecord, "state-changed", "Action applied", actorName, user, now, details);
 	}
 
+	public const int MaxBulkAssignCount = 100;
+
 	public async Task<CaseActionResult> AssignAsync(
 		string caseId,
 		string assigneeId,
@@ -451,27 +466,207 @@ public sealed class CaseService : ICaseService
 		CancellationToken cancellationToken = default
 	)
 	{
-		if (RequireActorIdentity(user) is { } identityFailure)
+		if (!TryValidateAssignmentTarget(
+			assigneeId,
+			assigneeName,
+			actorName,
+			onlyIfUnassigned: false,
+			user,
+			out var target,
+			out var validationFailure
+		))
 		{
-			return identityFailure;
+			return validationFailure;
 		}
-		if (RequireCallerNation(user) is { } nationFailure)
+
+		return await AssignCaseAsync(caseId, target, user, cancellationToken);
+	}
+
+	public async Task<BulkAssignResult> AssignManyAsync(
+		BulkAssignCommand command,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken = default
+	)
+	{
+		ArgumentNullException.ThrowIfNull(command);
+
+		if (!TryValidateAssignmentTarget(
+			command.AssigneeId,
+			command.AssigneeName,
+			command.ActorName,
+			command.OnlyIfUnassigned,
+			user,
+			out var target,
+			out var targetFailure
+		))
 		{
-			return nationFailure;
+			return ToBulkValidationFailure(targetFailure);
 		}
-		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
+
+		if (!TryValidateAndDeduplicateCaseIds(command.CaseIds, out var caseIds, out var caseIdsFailure))
 		{
-			return nameFailure;
+			return caseIdsFailure;
+		}
+
+		var assigned = new List<Case>();
+		var failed = new List<BulkAssignCaseFailure>();
+
+		foreach (var caseId in caseIds)
+		{
+			var result = await AssignCaseAsync(caseId, target, user, cancellationToken);
+			if (result.IsSuccess)
+			{
+				assigned.Add(result.Case);
+			}
+			else
+			{
+				failed.Add(ToBulkFailure(caseId, result));
+			}
+		}
+
+		return BulkAssignResult.Success(assigned, failed);
+	}
+
+	private static bool TryValidateAssignmentTarget(
+		string? assigneeId,
+		string? assigneeName,
+		string? actorName,
+		bool onlyIfUnassigned,
+		ClaimsPrincipal user,
+		[NotNullWhen(true)] out AssignmentTarget? target,
+		[NotNullWhen(false)] out CaseActionResult? failure
+	)
+	{
+		target = null;
+
+		failure = RequireActorIdentity(user)
+			?? RequireCallerNation(user)
+			?? NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength)
+			?? NormaliseActorField(ref assigneeName, "Assignee name", MaxActorNameLength);
+		if (failure is not null)
+		{
+			return false;
 		}
 
 		if (string.IsNullOrWhiteSpace(assigneeId))
 		{
-			return CaseActionResult.Failure(
+			failure = CaseActionResult.Failure(
 				CaseActionFailureCode.InvalidAssignment,
 				"Assignee id is required."
 			);
+			return false;
 		}
 
+		var trimmedAssigneeId = assigneeId.Trim();
+		if (trimmedAssigneeId.Length > MaxAssigneeIdLength)
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.InvalidAssignment,
+				$"Assignee id must be {MaxAssigneeIdLength} characters or fewer."
+			);
+			return false;
+		}
+
+		target = new AssignmentTarget(
+			trimmedAssigneeId,
+			assigneeName,
+			actorName,
+			onlyIfUnassigned
+		);
+		return true;
+	}
+
+	private static bool TryValidateAndDeduplicateCaseIds(
+		IReadOnlyList<string>? rawCaseIds,
+		[NotNullWhen(true)] out List<string>? caseIds,
+		[NotNullWhen(false)] out BulkAssignResult? failure
+	)
+	{
+		caseIds = null;
+		failure = null;
+
+		if (rawCaseIds is null || rawCaseIds.Count == 0)
+		{
+			failure = BulkAssignResult.Failure(
+				CaseActionFailureCode.InvalidAssignment,
+				"'caseIds' must contain at least one case id."
+			);
+			return false;
+		}
+
+		if (rawCaseIds.Count > MaxBulkAssignCount)
+		{
+			failure = BulkAssignResult.Failure(
+				CaseActionFailureCode.InvalidAssignment,
+				$"'caseIds' must contain at most {MaxBulkAssignCount} case ids."
+			);
+			return false;
+		}
+
+		var deduplicated = new List<string>(rawCaseIds.Count);
+		var seen = new HashSet<string>(StringComparer.Ordinal);
+		foreach (var rawId in rawCaseIds)
+		{
+			if (string.IsNullOrWhiteSpace(rawId))
+			{
+				failure = BulkAssignResult.Failure(
+					CaseActionFailureCode.InvalidAssignment,
+					"'caseIds' must not contain blank case ids."
+				);
+				return false;
+			}
+
+			var trimmedId = rawId.Trim();
+			if (seen.Add(trimmedId))
+			{
+				deduplicated.Add(trimmedId);
+			}
+		}
+
+		caseIds = deduplicated;
+		return true;
+	}
+
+	private static BulkAssignResult ToBulkValidationFailure(CaseActionResult result) =>
+		BulkAssignResult.Failure(
+			result.FailureCode ?? CaseActionFailureCode.InvalidAssignment,
+			result.Message ?? "Invalid assignment request."
+		);
+
+	private static BulkAssignCaseFailure ToBulkFailure(string caseId, CaseActionResult result)
+	{
+		var reason = result.FailureCode switch
+		{
+			CaseActionFailureCode.AlreadyAssigned => BulkAssignFailureReasons.AlreadyAssigned,
+			CaseActionFailureCode.CaseNotFound => BulkAssignFailureReasons.NotFound,
+			CaseActionFailureCode.TerminalState
+			or CaseActionFailureCode.UnknownAction => BulkAssignFailureReasons.TerminalState,
+			CaseActionFailureCode.ConcurrencyConflict => BulkAssignFailureReasons.ConcurrencyConflict,
+			_ => throw new InvalidOperationException(
+				$"Unexpected assignment failure code '{result.FailureCode}' for case '{caseId}'."
+			),
+		};
+		return new BulkAssignCaseFailure(
+			caseId,
+			reason,
+			result.Message ?? "Case could not be assigned."
+		);
+	}
+
+	private sealed record AssignmentTarget(
+		string AssigneeId,
+		string? AssigneeName,
+		string? ActorName,
+		bool OnlyIfUnassigned
+	);
+
+	private async Task<CaseActionResult> AssignCaseAsync(
+		string caseId,
+		AssignmentTarget target,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken
+	)
+	{
 		var caseRecord = await _persistence.GetByIdAsync(caseId, cancellationToken);
 		if (caseRecord is null || !CaseNationScope.Includes(user, caseRecord))
 		{
@@ -486,17 +681,23 @@ public sealed class CaseService : ICaseService
 			return terminalFailure;
 		}
 
-		var trimmedAssigneeId = assigneeId.Trim();
+		if (target.OnlyIfUnassigned && caseRecord.AssignedToId is not null)
+		{
+			return CaseActionResult.Failure(
+				CaseActionFailureCode.AlreadyAssigned,
+				"Case is already assigned."
+			);
+		}
+
 		var actorUserId = ResolveActorUserId(user);
 
 		// RA-323: every caseworker may assign to anyone, including
 		// re-assigning an already-assigned item — there is no permission
 		// tier to check here any more.
-
-		var snapshotName = string.IsNullOrWhiteSpace(assigneeName) ? null : assigneeName.Trim();
 		var alreadyAssignedToSameUser =
-			string.Equals(caseRecord.AssignedToId, trimmedAssigneeId, StringComparison.Ordinal)
-			&& string.Equals(caseRecord.AssignedToName, snapshotName, StringComparison.Ordinal);
+			!target.OnlyIfUnassigned
+			&& string.Equals(caseRecord.AssignedToId, target.AssigneeId, StringComparison.Ordinal)
+			&& string.Equals(caseRecord.AssignedToName, target.AssigneeName, StringComparison.Ordinal);
 
 		if (alreadyAssignedToSameUser)
 		{
@@ -510,8 +711,8 @@ public sealed class CaseService : ICaseService
 
 		var previousAssigneeId = caseRecord.AssignedToId;
 		var previousAssigneeName = caseRecord.AssignedToName;
-		caseRecord.AssignedToId = trimmedAssigneeId;
-		caseRecord.AssignedToName = snapshotName;
+		caseRecord.AssignedToId = target.AssigneeId;
+		caseRecord.AssignedToName = target.AssigneeName;
 		caseRecord.AssignedAt = _timeProvider.GetUtcNow().UtcDateTime;
 		caseRecord.AssignedBy = actorUserId
 			?? throw new InvalidOperationException("Actor identity is required for assignment.");
@@ -520,13 +721,13 @@ public sealed class CaseService : ICaseService
 			caseRecord,
 			"assigned",
 			"Assigned",
-			actorName,
+			target.ActorName,
 			user,
 			caseRecord.AssignedAt.Value,
 			new()
 			{
-				["assigneeId"] = trimmedAssigneeId,
-				["assigneeName"] = snapshotName,
+				["assigneeId"] = target.AssigneeId,
+				["assigneeName"] = target.AssigneeName,
 				["previousAssigneeId"] = previousAssigneeId,
 				["previousAssigneeName"] = previousAssigneeName,
 			}
@@ -537,6 +738,18 @@ public sealed class CaseService : ICaseService
 		}
 		catch (CaseConcurrencyException)
 		{
+			if (target.OnlyIfUnassigned)
+			{
+				var reloaded = await _persistence.GetByIdAsync(caseId, cancellationToken);
+				if (reloaded?.AssignedToId is not null)
+				{
+					return CaseActionResult.Failure(
+						CaseActionFailureCode.AlreadyAssigned,
+						"Case is already assigned."
+					);
+				}
+			}
+
 			return ConcurrencyConflict(caseRecord.Id);
 		}
 		_logger.LogInformation(
@@ -544,7 +757,7 @@ public sealed class CaseService : ICaseService
 			caseRecord.Id,
 			caseRecord.CaseType,
 			previousAssigneeId ?? "(unassigned)",
-			trimmedAssigneeId,
+			target.AssigneeId,
 			DescribeUser(user)
 		);
 
@@ -640,6 +853,13 @@ public sealed class CaseService : ICaseService
 	/// callers see the same limit regardless of transport.
 	/// </summary>
 	public const int MaxNoteLength = 4000;
+
+	/// <summary>
+	/// Maximum length of the assignee's user id, matching
+	/// <c>ClientIdAuthenticationOptions.MaxUserIdLength</c> so the field
+	/// cannot bloat the case document or timeline details.
+	/// </summary>
+	public const int MaxAssigneeIdLength = 128;
 
 	/// <summary>
 	/// Maximum length of the actor's name, recorded on every timeline entry.
