@@ -415,8 +415,9 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 	public async Task Accepts_exact_maximum_bulk_count_and_field_length_boundaries()
 	{
 		var ct = TestContext.Current.CancellationToken;
+		var maxCaseId = new string('i', CaseService.MaxCaseIdLength);
 		var maxCases = Enumerable.Range(0, CaseService.MaxBulkAssignCount)
-			.Select(_ => NewCase(Ulid.NewUlid().ToString()))
+			.Select(i => NewCase(i == 0 ? maxCaseId : Ulid.NewUlid().ToString()))
 			.ToList();
 		await _clientFactory.GetCollection<Case>("cases").InsertManyAsync(maxCases, cancellationToken: ct);
 
@@ -494,6 +495,7 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 		var overLimitIds = Enumerable.Range(0, CaseService.MaxBulkAssignCount + 1)
 			.Select(_ => Ulid.NewUlid().ToString())
 			.ToList();
+		var overCaseId = new string('i', CaseService.MaxCaseIdLength + 1);
 		var overAssigneeId = new string('a', CaseService.MaxAssigneeIdLength + 1);
 		var overName = new string('x', CaseService.MaxActorNameLength + 1);
 
@@ -505,6 +507,7 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 			(new BulkAssignCommand([], "alice-1", "Alice", "Alice"), User("alice-1"), CaseActionFailureCode.InvalidAssignment),
 			(new BulkAssignCommand(overLimitIds, "alice-1", "Alice", "Alice"), User("alice-1"), CaseActionFailureCode.InvalidAssignment),
 			(new BulkAssignCommand(["c1", "   "], "alice-1", "Alice", "Alice"), User("alice-1"), CaseActionFailureCode.InvalidAssignment),
+			(new BulkAssignCommand([overCaseId], "alice-1", "Alice", "Alice"), User("alice-1"), CaseActionFailureCode.InvalidAssignment),
 			(new BulkAssignCommand(["c1"], "   ", "Alice", "Alice"), User("alice-1"), CaseActionFailureCode.InvalidAssignment),
 			(new BulkAssignCommand(["c1"], overAssigneeId, "Alice", "Alice"), User("alice-1"), CaseActionFailureCode.InvalidAssignment),
 			(new BulkAssignCommand(["c1"], "alice-1", "Alice", overName), User("alice-1"), CaseActionFailureCode.InvalidActor),

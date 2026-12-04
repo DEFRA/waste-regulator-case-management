@@ -18,8 +18,8 @@ public static class BulkAssignFailureReasons
 public sealed record BulkAssignCommand(
 	IReadOnlyList<string>? CaseIds,
 	string? AssigneeId,
-	string? AssigneeName,
-	string? ActorName,
+	string? AssigneeName = null,
+	string? ActorName = null,
 	bool OnlyIfUnassigned = false
 );
 

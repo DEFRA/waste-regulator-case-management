@@ -254,6 +254,7 @@ public class CaseBulkAssignEndpointsTests
 		var tooManyIds = Enumerable.Range(0, CaseService.MaxBulkAssignCount + 1)
 			.Select(_ => Ulid.NewUlid().ToString())
 			.ToArray();
+		var overLengthCaseId = new string('i', CaseService.MaxCaseIdLength + 1);
 		var overLengthAssigneeId = new string('a', CaseService.MaxAssigneeIdLength + 1);
 		var overLengthName = new string('x', CaseService.MaxActorNameLength + 1);
 
@@ -263,6 +264,7 @@ public class CaseBulkAssignEndpointsTests
 			new(new { caseIds = Array.Empty<string>(), assigneeId = "alice-1" }) { TestDisplayName = "Empty caseIds" },
 			new(new { caseIds = tooManyIds, assigneeId = "alice-1" }) { TestDisplayName = "Over 100 caseIds" },
 			new(new { caseIds = new[] { "id-1", "  " }, assigneeId = "alice-1" }) { TestDisplayName = "Blank entry in caseIds" },
+			new(new { caseIds = new[] { overLengthCaseId }, assigneeId = "alice-1" }) { TestDisplayName = "CaseId over 128" },
 			new(new { caseIds = new[] { "id-1" }, assigneeId = "  " }) { TestDisplayName = "Blank assigneeId" },
 			new(new { caseIds = new[] { "id-1" }, assigneeId = overLengthAssigneeId }) { TestDisplayName = "AssigneeId over 128" },
 			new(new { caseIds = new[] { "id-1" }, assigneeId = "alice-1", actorName = overLengthName }) { TestDisplayName = "ActorName over 256" },
@@ -291,8 +293,11 @@ public class CaseBulkAssignEndpointsTests
 		problem.Detail.Should().NotBeNullOrWhiteSpace();
 	}
 
-	[Fact]
-	public async Task Bulk_assign_returns_400_for_malformed_json()
+	[Theory]
+	[InlineData("{ \"caseIds\": [")]
+	[InlineData("[1,2,3]")]
+	[InlineData("{ \"caseIds\": [\"01JDF8Q4R7S2T3V4W5X6Y7Z8A9\"], \"assigneeId\": \"alice-1\", \"assigneeName\": 42 }")]
+	public async Task Bulk_assign_returns_400_for_malformed_or_untyped_json(string rawJson)
 	{
 		var ct = TestContext.Current.CancellationToken;
 		await using var factory = new BulkAssignFactory(_fixture, userId: "alice-1");
@@ -300,39 +305,7 @@ public class CaseBulkAssignEndpointsTests
 
 		var response = await client.PostAsync(
 			"/cases/assign",
-			new StringContent("{ \"caseIds\": [", Encoding.UTF8, "application/json"),
-			ct
-		);
-
-		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-	}
-
-	[Fact]
-	public async Task Bulk_assign_returns_bad_request_when_body_is_not_a_json_object()
-	{
-		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new BulkAssignFactory(_fixture, userId: "alice-1");
-		using var client = factory.CreateClient();
-
-		var response = await client.PostAsync(
-			"/cases/assign",
-			new StringContent("[1,2,3]", Encoding.UTF8, "application/json"),
-			ct
-		);
-
-		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-	}
-
-	[Fact]
-	public async Task Bulk_assign_rejects_a_non_string_assigneeName()
-	{
-		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new BulkAssignFactory(_fixture, userId: "alice-1");
-		using var client = factory.CreateClient();
-
-		var response = await client.PostAsJsonAsync(
-			"/cases/assign",
-			new { caseIds = new[] { Ulid.NewUlid().ToString() }, assigneeId = "alice-1", assigneeName = 42 },
+			new StringContent(rawJson, Encoding.UTF8, "application/json"),
 			ct
 		);
 
@@ -361,8 +334,9 @@ public class CaseBulkAssignEndpointsTests
 			ct
 		);
 
-		response.StatusCode.Should().Be(HttpStatusCode.OK);
 		var persisted = TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(seeded.Id, ct));
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.OK);
 		persisted.Timeline.Should().ContainSingle(e => e.Action == "assigned")
 			.Which.Should().BeEquivalentTo(new { PerformedById = "actor-1", PerformedByName = "Gwŷn Caseworker" });
 	}
@@ -386,9 +360,11 @@ public class CaseBulkAssignEndpointsTests
 			ct
 		);
 
-		response.StatusCode.Should().Be(HttpStatusCode.OK);
 		var body = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<BulkAssignCasesResponse>(ct));
-		body.Assigned.Should().ContainSingle(c => c.Id == seeded.Id && c.AssignedToId == "alice-1");
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.OK);
+		body.Failed.Should().BeEmpty();
+		body.Assigned.Should().BeEquivalentTo([new { Id = seeded.Id, AssignedToId = "alice-1" }]);
 	}
 
 	private static Case NewCsocCase(

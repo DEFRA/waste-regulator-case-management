@@ -35,12 +35,13 @@ public static class CaseEndpoints
 	// force in-memory JSON / BSON parsing before any size guard fires.
 	// The caps are deliberately generous for the legitimate use cases
 	// (a real submission payload is well under 1 MB; a note or an action's
-	// decision is well under 100 KB; assign / unassign carry just a couple
-	// of small string fields).
+	// decision is well under 100 KB; unassign carries only a small optional
+	// actor name at 10 KB; bulk assign carries up to 100 case ids plus
+	// assignee and actor fields at 25 KB).
 	public const long MaxSubmitBodyBytes = 1 * 1024 * 1024; // 1 MB
 	public const long MaxNoteBodyBytes = 100 * 1024; // 100 KB
 	public const long MaxActionBodyBytes = 100 * 1024; // 100 KB
-	public const long MaxAssignBodyBytes = 10 * 1024; // 10 KB
+	public const long MaxUnassignBodyBytes = 10 * 1024; // 10 KB
 	public const long MaxBulkAssignBodyBytes = 25 * 1024; // 25 KB
 
 	[ExcludeFromCodeCoverage]
@@ -145,7 +146,7 @@ public static class CaseEndpoints
 			.ProducesProblem(StatusCodes.Status403Forbidden)
 			.ProducesProblem(StatusCodes.Status404NotFound)
 			.ProducesProblem(StatusCodes.Status409Conflict)
-			.WithMetadata(new RequestSizeLimitAttribute(MaxAssignBodyBytes))
+			.WithMetadata(new RequestSizeLimitAttribute(MaxUnassignBodyBytes))
 			.RequireAuthorization();
 
 		group

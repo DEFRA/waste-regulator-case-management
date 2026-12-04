@@ -7,7 +7,7 @@ namespace WasteRegulatorCaseManagement.Cases;
 /// </summary>
 [Description("The cases to assign and the caseworker to assign them to.")]
 internal sealed record BulkAssignCasesRequest(
-	[property: Description("Case ids to assign (1 to 100 non-blank ids). Duplicates are ignored.")]
+	[property: Description("Case ids to assign (1 to 100 non-blank ids, each at most 128 characters). Duplicates are ignored.")]
 	IReadOnlyList<string>? CaseIds,
 
 	[property: Description("The caseworker's user id, at most 128 characters.")]

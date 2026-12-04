@@ -459,7 +459,7 @@ public sealed class CaseService : ICaseService
 			out var targetFailure
 		))
 		{
-			return ToBulkValidationFailure(targetFailure);
+			return targetFailure;
 		}
 
 		if (!TryValidateAndDeduplicateCaseIds(command.CaseIds, out var caseIds, out var caseIdsFailure))
@@ -472,14 +472,14 @@ public sealed class CaseService : ICaseService
 
 		foreach (var caseId in caseIds)
 		{
-			var result = await AssignCaseAsync(caseId, target, user, cancellationToken);
-			if (result.IsSuccess)
+			var outcome = await AssignCaseAsync(caseId, target, user, cancellationToken);
+			if (outcome.IsSuccess)
 			{
-				assigned.Add(result.Case);
+				assigned.Add(outcome.Assigned);
 			}
 			else
 			{
-				failed.Add(ToBulkFailure(caseId, result));
+				failed.Add(outcome.Failure);
 			}
 		}
 
@@ -493,23 +493,24 @@ public sealed class CaseService : ICaseService
 		bool onlyIfUnassigned,
 		ClaimsPrincipal user,
 		[NotNullWhen(true)] out AssignmentTarget? target,
-		[NotNullWhen(false)] out CaseActionResult? failure
+		[NotNullWhen(false)] out BulkAssignResult? failure
 	)
 	{
 		target = null;
 
-		failure = RequireActorIdentity(user)
+		var actorFailure = RequireActorIdentity(user)
 			?? RequireCallerNation(user)
 			?? NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength)
 			?? NormaliseActorField(ref assigneeName, "Assignee name", MaxActorNameLength);
-		if (failure is not null)
+		if (actorFailure is { IsSuccess: false })
 		{
+			failure = BulkAssignResult.Failure(actorFailure.FailureCode.Value, actorFailure.Message);
 			return false;
 		}
 
 		if (string.IsNullOrWhiteSpace(assigneeId))
 		{
-			failure = CaseActionResult.Failure(
+			failure = BulkAssignResult.Failure(
 				CaseActionFailureCode.InvalidAssignment,
 				"Assignee id is required."
 			);
@@ -519,13 +520,14 @@ public sealed class CaseService : ICaseService
 		var trimmedAssigneeId = assigneeId.Trim();
 		if (trimmedAssigneeId.Length > MaxAssigneeIdLength)
 		{
-			failure = CaseActionResult.Failure(
+			failure = BulkAssignResult.Failure(
 				CaseActionFailureCode.InvalidAssignment,
 				$"Assignee id must be {MaxAssigneeIdLength} characters or fewer."
 			);
 			return false;
 		}
 
+		failure = null;
 		target = new AssignmentTarget(
 			trimmedAssigneeId,
 			assigneeName,
@@ -576,6 +578,15 @@ public sealed class CaseService : ICaseService
 			}
 
 			var trimmedId = rawId.Trim();
+			if (trimmedId.Length > MaxCaseIdLength)
+			{
+				failure = BulkAssignResult.Failure(
+					CaseActionFailureCode.InvalidAssignment,
+					$"'caseIds' entries must be {MaxCaseIdLength} characters or fewer."
+				);
+				return false;
+			}
+
 			if (seen.Add(trimmedId))
 			{
 				deduplicated.Add(trimmedId);
@@ -586,32 +597,6 @@ public sealed class CaseService : ICaseService
 		return true;
 	}
 
-	private static BulkAssignResult ToBulkValidationFailure(CaseActionResult result) =>
-		BulkAssignResult.Failure(
-			result.FailureCode ?? CaseActionFailureCode.InvalidAssignment,
-			result.Message ?? "Invalid assignment request."
-		);
-
-	private static BulkAssignCaseFailure ToBulkFailure(string caseId, CaseActionResult result)
-	{
-		var reason = result.FailureCode switch
-		{
-			CaseActionFailureCode.AlreadyAssigned => BulkAssignFailureReasons.AlreadyAssigned,
-			CaseActionFailureCode.CaseNotFound => BulkAssignFailureReasons.NotFound,
-			CaseActionFailureCode.TerminalState
-			or CaseActionFailureCode.UnknownAction => BulkAssignFailureReasons.TerminalState,
-			CaseActionFailureCode.ConcurrencyConflict => BulkAssignFailureReasons.ConcurrencyConflict,
-			_ => throw new InvalidOperationException(
-				$"Unexpected assignment failure code '{result.FailureCode}' for case '{caseId}'."
-			),
-		};
-		return new BulkAssignCaseFailure(
-			caseId,
-			reason,
-			result.Message ?? "Case could not be assigned."
-		);
-	}
-
 	private sealed record AssignmentTarget(
 		string AssigneeId,
 		string? AssigneeName,
@@ -619,7 +604,22 @@ public sealed class CaseService : ICaseService
 		bool OnlyIfUnassigned
 	);
 
-	private async Task<CaseActionResult> AssignCaseAsync(
+	private sealed record SingleAssignOutcome(
+		Case? Assigned,
+		BulkAssignCaseFailure? Failure
+	)
+	{
+		[MemberNotNullWhen(true, nameof(Assigned))]
+		[MemberNotNullWhen(false, nameof(Failure))]
+		public bool IsSuccess => Failure is null;
+
+		public static SingleAssignOutcome Succeeded(Case caseRecord) => new(caseRecord, null);
+
+		public static SingleAssignOutcome Failed(string caseId, string reason, string message) =>
+			new(null, new BulkAssignCaseFailure(caseId, reason, message));
+	}
+
+	private async Task<SingleAssignOutcome> AssignCaseAsync(
 		string caseId,
 		AssignmentTarget target,
 		ClaimsPrincipal user,
@@ -629,21 +629,27 @@ public sealed class CaseService : ICaseService
 		var caseRecord = await _persistence.GetByIdAsync(caseId, cancellationToken);
 		if (caseRecord is null || !CaseNationScope.Includes(user, caseRecord))
 		{
-			return CaseActionResult.Failure(
-				CaseActionFailureCode.CaseNotFound,
+			return SingleAssignOutcome.Failed(
+				caseId,
+				BulkAssignFailureReasons.NotFound,
 				$"No case exists with id '{caseId}'."
 			);
 		}
 
-		if (RequireNonTerminalState(caseRecord, "assigned") is { } terminalFailure)
+		if (RequireNonTerminalState(caseRecord, "assigned") is { IsSuccess: false } terminalFailure)
 		{
-			return terminalFailure;
+			return SingleAssignOutcome.Failed(
+				caseId,
+				BulkAssignFailureReasons.TerminalState,
+				terminalFailure.Message
+			);
 		}
 
 		if (target.OnlyIfUnassigned && caseRecord.AssignedToId is not null)
 		{
-			return CaseActionResult.Failure(
-				CaseActionFailureCode.AlreadyAssigned,
+			return SingleAssignOutcome.Failed(
+				caseId,
+				BulkAssignFailureReasons.AlreadyAssigned,
 				"Case is already assigned."
 			);
 		}
@@ -662,7 +668,7 @@ public sealed class CaseService : ICaseService
 		{
 			// Re-assigning to the same user when onlyIfUnassigned is false is a
 			// no-op: persist nothing and write no audit entry.
-			return CaseActionResult.IdempotentReplay(caseRecord);
+			return SingleAssignOutcome.Succeeded(caseRecord);
 		}
 
 		var previousAssigneeId = caseRecord.AssignedToId;
@@ -699,14 +705,19 @@ public sealed class CaseService : ICaseService
 				var reloaded = await _persistence.GetByIdAsync(caseId, cancellationToken);
 				if (reloaded?.AssignedToId is not null)
 				{
-					return CaseActionResult.Failure(
-						CaseActionFailureCode.AlreadyAssigned,
+					return SingleAssignOutcome.Failed(
+						caseId,
+						BulkAssignFailureReasons.AlreadyAssigned,
 						"Case is already assigned."
 					);
 				}
 			}
 
-			return ConcurrencyConflict(caseRecord.Id);
+			return SingleAssignOutcome.Failed(
+				caseId,
+				BulkAssignFailureReasons.ConcurrencyConflict,
+				$"Case '{caseRecord.Id}' was modified concurrently. Reload the case and retry."
+			);
 		}
 		_logger.LogInformation(
 			"Case {CaseId} ({CaseType}) assigned from {PreviousAssignee} to {NewAssignee} by {User}",
@@ -717,7 +728,7 @@ public sealed class CaseService : ICaseService
 			DescribeUser(user)
 		);
 
-		return CaseActionResult.Success(caseRecord);
+		return SingleAssignOutcome.Succeeded(caseRecord);
 	}
 
 	public async Task<CaseActionResult> UnassignAsync(
@@ -808,6 +819,12 @@ public sealed class CaseService : ICaseService
 	/// callers see the same limit regardless of transport.
 	/// </summary>
 	public const int MaxNoteLength = 4000;
+
+	/// <summary>
+	/// Maximum length of each case id in a bulk assignment request,
+	/// preventing oversized query filters or echoed failure payloads.
+	/// </summary>
+	public const int MaxCaseIdLength = 128;
 
 	/// <summary>
 	/// Maximum length of the assignee's user id, matching

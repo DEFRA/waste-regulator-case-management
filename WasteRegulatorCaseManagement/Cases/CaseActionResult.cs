@@ -25,11 +25,6 @@ public enum CaseActionFailureCode
 	InvalidAssignment,
 
 	/// <summary>
-	/// The case already has an assignee and the caller required it to be unassigned.
-	/// </summary>
-	AlreadyAssigned,
-
-	/// <summary>
 	/// A request to add a note was structurally invalid (e.g. blank text or
 	/// over the size limit).
 	/// </summary>
@@ -101,6 +96,7 @@ public sealed record CaseActionResult
 	public bool IsIdempotentReplay { get; }
 
 	[MemberNotNullWhen(true, nameof(Case))]
+	[MemberNotNullWhen(false, nameof(FailureCode), nameof(Message))]
 	public bool IsSuccess => FailureCode is null;
 
 	public static CaseActionResult Success(Case caseRecord) =>

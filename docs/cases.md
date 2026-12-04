@@ -275,7 +275,7 @@ POST /cases/{id}/unassign
 
 `POST /cases/assign` validates the whole payload fail-fast before any case is modified:
 
-- `caseIds` is required and must contain `1` to `CaseService.MaxBulkAssignCount` (100) non-blank ids (trimmed and deduplicated in order).
+- `caseIds` is required and must contain `1` to `CaseService.MaxBulkAssignCount` (100) non-blank ids (trimmed and deduplicated in order), each at most `CaseService.MaxCaseIdLength` (128) characters after trimming.
 - `assigneeId` is required, non-blank, and at most `CaseService.MaxAssigneeIdLength` (128) characters after trimming.
 - `assigneeName` and `actorName` are optional, trimmed (blank treated as absent), and at most `CaseService.MaxActorNameLength` (256) characters.
 

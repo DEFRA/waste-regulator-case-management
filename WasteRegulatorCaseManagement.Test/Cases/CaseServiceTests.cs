@@ -755,6 +755,8 @@ public class CaseServiceTests : IAsyncDisposable
 				TestContext.Current.CancellationToken
 			);
 
+		using var scope = new AssertionScope();
+		result.Assigned.Should().BeEmpty();
 		result.Failed.Should().BeEquivalentTo([
 			new { CaseId = caseRecord.Id, Reason = BulkAssignFailureReasons.TerminalState },
 		]);

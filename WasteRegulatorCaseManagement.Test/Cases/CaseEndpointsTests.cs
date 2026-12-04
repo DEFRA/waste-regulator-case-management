@@ -2018,16 +2018,24 @@ public class CaseEndpointsTests
 			new { caseIds = new[] { id }, assigneeId = "alice-1", assigneeName = "Alice Example" },
 			cancellationToken
 		);
-		assign.StatusCode.Should().Be(HttpStatusCode.OK);
+		var assignBody = TestAsserts.NotNull(
+			await assign.Content.ReadFromJsonAsync<BulkAssignCasesResponse>(cancellationToken)
+		);
 
 		var unassign = await client.PostAsync(
 			$"/cases/{id}/unassign",
 			content: null,
 			cancellationToken
 		);
-		unassign.StatusCode.Should().Be(HttpStatusCode.OK);
 
 		var persisted = TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(id, cancellationToken));
+
+		using var scope = new AssertionScope();
+		assign.StatusCode.Should().Be(HttpStatusCode.OK);
+		assignBody.Assigned.Should().BeEquivalentTo([new { Id = id, AssignedToId = "alice-1" }]);
+		assignBody.Failed.Should().BeEmpty();
+		unassign.StatusCode.Should().Be(HttpStatusCode.OK);
+		unassign.Headers.Contains("X-Idempotent-Replay").Should().BeFalse();
 		persisted.AssignedToId.Should().BeNull();
 	}
 
