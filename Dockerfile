@@ -14,9 +14,9 @@ WORKDIR /src
 COPY . .
 WORKDIR /src/WasteRegulatorCaseManagement
 RUN dotnet restore
-EXPOSE 8085
+EXPOSE 8075
 ENV DOTNET_USE_POLLING_FILE_WATCHER=1
-ENV ASPNETCORE_URLS=http://+:8085
+ENV ASPNETCORE_URLS=http://+:8075
 ENTRYPOINT ["dotnet", "watch", "run", "--no-launch-profile", "--non-interactive"]
 
 # Final production image
@@ -37,7 +37,7 @@ RUN useradd -r -u 1001 -g root dotnetuser && \
     chown -R 1001:0 /app
 ENV HOME=/home/dotnetuser
 USER 1001
-EXPOSE 8085
+EXPOSE 8075
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
-    CMD curl -fsS http://localhost:8085/health || exit 1
+    CMD curl -fsS http://localhost:8075/health || exit 1
 ENTRYPOINT ["dotnet", "WasteRegulatorCaseManagement.dll"]
