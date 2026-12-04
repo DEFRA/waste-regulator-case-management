@@ -121,7 +121,7 @@ You will need to add the relevant secrets to be able to use it against cdp-dev.
 | GET    | `/cases`                         | Caseworker                | List cases in the caller's nation      |
 | GET    | `/cases/{id}`                    | Caseworker                | Get a case                             |
 | POST   | `/cases/{id}/actions/{actionId}` | Caseworker                | Apply an action, such as `accept`      |
-| POST   | `/cases/{id}/assign`             | Caseworker                | Assign a case to a caseworker          |
+| POST   | `/cases/assign`                  | Caseworker                | Assign multiple cases to a caseworker  |
 | POST   | `/cases/{id}/unassign`           | Caseworker                | Unassign a case                        |
 | POST   | `/cases/{id}/notes`              | Caseworker                | Add a note to a case                   |
 

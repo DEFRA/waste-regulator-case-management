@@ -96,6 +96,7 @@ public sealed record CaseActionResult
 	public bool IsIdempotentReplay { get; }
 
 	[MemberNotNullWhen(true, nameof(Case))]
+	[MemberNotNullWhen(false, nameof(FailureCode), nameof(Message))]
 	public bool IsSuccess => FailureCode is null;
 
 	public static CaseActionResult Success(Case caseRecord) =>

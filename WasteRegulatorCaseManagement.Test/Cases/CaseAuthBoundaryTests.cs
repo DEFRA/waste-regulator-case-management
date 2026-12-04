@@ -53,8 +53,8 @@ public class CaseAuthBoundaryTests
 		await factory.SeedAsync(NewSubmittedItem(id), cancellationToken);
 
 		var response = await client.PostAsJsonAsync(
-			$"/cases/{id}/assign",
-			new { assigneeId = "bob-2", assigneeName = "Bob" },
+			"/cases/assign",
+			new { caseIds = new[] { id }, assigneeId = "bob-2", assigneeName = "Bob" },
 			cancellationToken);
 
 		response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -80,8 +80,8 @@ public class CaseAuthBoundaryTests
 		await factory.SeedAsync(seeded, cancellationToken);
 
 		var response = await client.PostAsJsonAsync(
-			$"/cases/{id}/assign",
-			new { assigneeId = "alice-1", assigneeName = "Alice" },
+			"/cases/assign",
+			new { caseIds = new[] { id }, assigneeId = "alice-1", assigneeName = "Alice" },
 			cancellationToken);
 
 		response.StatusCode.Should().Be(HttpStatusCode.OK);

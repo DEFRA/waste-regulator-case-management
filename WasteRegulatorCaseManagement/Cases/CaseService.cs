@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Claims;
 using MongoDB.Driver;
 using WasteRegulatorCaseManagement.AuditEvents;
@@ -52,17 +53,13 @@ public interface ICaseService
 	);
 
 	/// <summary>
-	/// Assign (or re-assign) a case to <paramref name="assigneeId"/>,
-	/// snapshotting <paramref name="assigneeName"/> alongside the id so list
-	/// views do not need a separate user lookup. RA-323: every caseworker
-	/// may assign to anyone, including re-assigning an already-assigned
-	/// item — there is no separate permission tier.
+	/// Assign up to <see cref="CaseService.MaxBulkAssignCount"/> cases to one
+	/// caseworker. Validates the request up front, then processes each
+	/// deduplicated case in its own transaction so eligible cases succeed
+	/// even when others fail.
 	/// </summary>
-	Task<CaseActionResult> AssignAsync(
-		string caseId,
-		string assigneeId,
-		string? assigneeName,
-		string? actorName,
+	Task<BulkAssignResult> AssignManyAsync(
+		BulkAssignCommand command,
 		ClaimsPrincipal user,
 		CancellationToken cancellationToken = default
 	);
@@ -106,6 +103,7 @@ public sealed record CaseEngineProjection(
 public sealed class CaseService : ICaseService
 {
 	private const string SourceKey = "source";
+	private const string ActorNameLabel = "Actor name";
 	private readonly CaseRegistry _registry;
 	private readonly ICasePersistence _persistence;
 	private readonly ILogger<CaseService> _logger;
@@ -263,21 +261,13 @@ public sealed class CaseService : ICaseService
 		CancellationToken cancellationToken = default
 	)
 	{
-		if (RequireActorIdentity(user) is { } identityFailure)
+		var actorFailure = RequireActorIdentity(user)
+			?? RequireCallerNation(user)
+			?? NormaliseActorField(ref actorName, ActorNameLabel, MaxActorNameLength)
+			?? NormaliseActorField(ref actorEmail, "Actor email", MaxActorEmailLength);
+		if (actorFailure is not null)
 		{
-			return identityFailure;
-		}
-		if (RequireCallerNation(user) is { } nationFailure)
-		{
-			return nationFailure;
-		}
-		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
-		{
-			return nameFailure;
-		}
-		if (NormaliseActorField(ref actorEmail, "Actor email", MaxActorEmailLength) is { } emailFailure)
-		{
-			return emailFailure;
+			return actorFailure;
 		}
 
 		var (caseRecord, template, failure) = await LoadAsync(caseId, cancellationToken);
@@ -296,64 +286,9 @@ public sealed class CaseService : ICaseService
 		ArgumentNullException.ThrowIfNull(caseRecord);
 		ArgumentNullException.ThrowIfNull(template);
 
-		var actionTransitions = template
-			.Transitions.Where(t =>
-				string.Equals(t.ActionId, actionId, StringComparison.OrdinalIgnoreCase)
-			)
-			.ToList();
-		if (actionTransitions.Count == 0)
+		if (!TryResolveTransition(caseId, caseRecord, template, actionId, decision, out var transition, out var transitionFailure))
 		{
-			return CaseActionResult.Failure(
-				CaseActionFailureCode.UnknownAction,
-				$"Action '{actionId}' is not declared by case type '{caseRecord.CaseType}'."
-			);
-		}
-
-		// An action id can be declared on more than one from-state, so
-		// resolve to the transition whose FromStateId matches the case's
-		// current state — matching on action id alone would always pick
-		// the first declaration and wrongly reject the action from every other
-		// state it is valid in. Fall back to the first declaration only so the
-		// InvalidTransition message below still names a valid from-state.
-		var transition =
-			actionTransitions.FirstOrDefault(t =>
-				string.Equals(t.FromStateId, caseRecord.StateId, StringComparison.OrdinalIgnoreCase)
-			) ?? actionTransitions[0];
-
-		if (TerminalStates.Find(template, caseRecord.StateId) is { } currentTerminalState)
-		{
-			return CaseActionResult.Failure(
-				CaseActionFailureCode.TerminalState,
-				$"Case {caseId} is in terminal state '{currentTerminalState.Id}'; no actions are allowed."
-			);
-		}
-
-		if (
-			!string.Equals(
-				transition.FromStateId,
-				caseRecord.StateId,
-				StringComparison.OrdinalIgnoreCase
-			)
-		)
-		{
-			return CaseActionResult.Failure(
-				CaseActionFailureCode.InvalidTransition,
-				$"Action '{actionId}' moves cases from '{transition.FromStateId}', "
-					+ $"but {caseId} is in '{caseRecord.StateId}'."
-			);
-		}
-
-		var missingField = transition.RequiredDecisionFields?.FirstOrDefault(field =>
-			decision is null
-			|| !decision.TryGetValue(field, out var value)
-			|| string.IsNullOrWhiteSpace(value)
-		);
-		if (missingField is not null)
-		{
-			return CaseActionResult.Failure(
-				CaseActionFailureCode.MissingDecisionField,
-				$"Action '{transition.ActionId}' requires decision field '{missingField}'."
-			);
+			return transitionFailure;
 		}
 
 		var previousState = caseRecord.StateId;
@@ -411,6 +346,87 @@ public sealed class CaseService : ICaseService
 		return CaseActionResult.Success(caseRecord);
 	}
 
+	private static bool TryResolveTransition(
+		string caseId,
+		Case caseRecord,
+		ICaseTemplate template,
+		string actionId,
+		IReadOnlyDictionary<string, string>? decision,
+		[NotNullWhen(true)] out CaseTransition? transition,
+		[NotNullWhen(false)] out CaseActionResult? failure
+	)
+	{
+		transition = null;
+		failure = null;
+
+		var actionTransitions = template
+			.Transitions.Where(t =>
+				string.Equals(t.ActionId, actionId, StringComparison.OrdinalIgnoreCase)
+			)
+			.ToList();
+		if (actionTransitions.Count == 0)
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.UnknownAction,
+				$"Action '{actionId}' is not declared by case type '{caseRecord.CaseType}'."
+			);
+			return false;
+		}
+
+		// An action id can be declared on more than one from-state, so
+		// resolve to the transition whose FromStateId matches the case's
+		// current state — matching on action id alone would always pick
+		// the first declaration and wrongly reject the action from every other
+		// state it is valid in. Fall back to the first declaration only so the
+		// InvalidTransition message below still names a valid from-state.
+		var candidate =
+			actionTransitions.FirstOrDefault(t =>
+				string.Equals(t.FromStateId, caseRecord.StateId, StringComparison.OrdinalIgnoreCase)
+			) ?? actionTransitions[0];
+
+		if (TerminalStates.Find(template, caseRecord.StateId) is { } currentTerminalState)
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.TerminalState,
+				$"Case {caseId} is in terminal state '{currentTerminalState.Id}'; no actions are allowed."
+			);
+			return false;
+		}
+
+		if (
+			!string.Equals(
+				candidate.FromStateId,
+				caseRecord.StateId,
+				StringComparison.OrdinalIgnoreCase
+			)
+		)
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.InvalidTransition,
+				$"Action '{actionId}' moves cases from '{candidate.FromStateId}', "
+					+ $"but {caseId} is in '{caseRecord.StateId}'."
+			);
+			return false;
+		}
+
+		var missingField = candidate.RequiredDecisionFields?.FirstOrDefault(field =>
+			decision is null
+			|| !decision.TryGetValue(field, out var value)
+			|| string.IsNullOrWhiteSpace(value)
+		);
+		if (missingField is not null)
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.MissingDecisionField,
+				$"Action '{candidate.ActionId}' requires decision field '{missingField}'."
+			);
+			return false;
+		}
+
+		transition = candidate;
+		return true;
+	}
+
 	private static void ApplyTransition(
 		Case caseRecord,
 		ICaseTemplate template,
@@ -442,76 +458,242 @@ public sealed class CaseService : ICaseService
 		AppendTimelineEntry(caseRecord, "state-changed", "Action applied", actorName, user, now, details);
 	}
 
-	public async Task<CaseActionResult> AssignAsync(
-		string caseId,
-		string assigneeId,
-		string? assigneeName,
-		string? actorName,
+	public const int MaxBulkAssignCount = 100;
+
+	public async Task<BulkAssignResult> AssignManyAsync(
+		BulkAssignCommand command,
 		ClaimsPrincipal user,
 		CancellationToken cancellationToken = default
 	)
 	{
-		if (RequireActorIdentity(user) is { } identityFailure)
+		ArgumentNullException.ThrowIfNull(command);
+
+		if (!TryValidateAssignmentTarget(
+			command.AssigneeId,
+			command.AssigneeName,
+			command.ActorName,
+			command.OnlyIfUnassigned,
+			user,
+			out var target,
+			out var targetFailure
+		))
 		{
-			return identityFailure;
+			return targetFailure;
 		}
-		if (RequireCallerNation(user) is { } nationFailure)
+
+		if (!TryValidateAndDeduplicateCaseIds(command.CaseIds, out var caseIds, out var caseIdsFailure))
 		{
-			return nationFailure;
+			return caseIdsFailure;
 		}
-		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
+
+		var assigned = new List<Case>();
+		var failed = new List<BulkAssignCaseFailure>();
+
+		foreach (var caseId in caseIds)
 		{
-			return nameFailure;
+			var outcome = await AssignCaseAsync(caseId, target, user, cancellationToken);
+			if (outcome.IsSuccess)
+			{
+				assigned.Add(outcome.Assigned);
+			}
+			else
+			{
+				failed.Add(outcome.Failure);
+			}
+		}
+
+		return BulkAssignResult.Success(assigned, failed);
+	}
+
+	private static bool TryValidateAssignmentTarget(
+		string? assigneeId,
+		string? assigneeName,
+		string? actorName,
+		bool onlyIfUnassigned,
+		ClaimsPrincipal user,
+		[NotNullWhen(true)] out AssignmentTarget? target,
+		[NotNullWhen(false)] out BulkAssignResult? failure
+	)
+	{
+		target = null;
+
+		var actorFailure = RequireActorIdentity(user)
+			?? RequireCallerNation(user)
+			?? NormaliseActorField(ref actorName, ActorNameLabel, MaxActorNameLength)
+			?? NormaliseActorField(ref assigneeName, "Assignee name", MaxActorNameLength);
+		if (actorFailure is { IsSuccess: false })
+		{
+			failure = BulkAssignResult.Failure(actorFailure.FailureCode.Value, actorFailure.Message);
+			return false;
 		}
 
 		if (string.IsNullOrWhiteSpace(assigneeId))
 		{
-			return CaseActionResult.Failure(
+			failure = BulkAssignResult.Failure(
 				CaseActionFailureCode.InvalidAssignment,
 				"Assignee id is required."
 			);
+			return false;
 		}
 
+		var trimmedAssigneeId = assigneeId.Trim();
+		if (trimmedAssigneeId.Length > MaxAssigneeIdLength)
+		{
+			failure = BulkAssignResult.Failure(
+				CaseActionFailureCode.InvalidAssignment,
+				$"Assignee id must be {MaxAssigneeIdLength} characters or fewer."
+			);
+			return false;
+		}
+
+		failure = null;
+		target = new AssignmentTarget(
+			trimmedAssigneeId,
+			assigneeName,
+			actorName,
+			onlyIfUnassigned
+		);
+		return true;
+	}
+
+	private static bool TryValidateAndDeduplicateCaseIds(
+		IReadOnlyList<string>? rawCaseIds,
+		[NotNullWhen(true)] out List<string>? caseIds,
+		[NotNullWhen(false)] out BulkAssignResult? failure
+	)
+	{
+		caseIds = null;
+		failure = null;
+
+		if (rawCaseIds is null || rawCaseIds.Count == 0)
+		{
+			failure = BulkAssignResult.Failure(
+				CaseActionFailureCode.InvalidAssignment,
+				"'caseIds' must contain at least one case id."
+			);
+			return false;
+		}
+
+		if (rawCaseIds.Count > MaxBulkAssignCount)
+		{
+			failure = BulkAssignResult.Failure(
+				CaseActionFailureCode.InvalidAssignment,
+				$"'caseIds' must contain at most {MaxBulkAssignCount} case ids."
+			);
+			return false;
+		}
+
+		var deduplicated = new List<string>(rawCaseIds.Count);
+		var seen = new HashSet<string>(StringComparer.Ordinal);
+		foreach (var rawId in rawCaseIds)
+		{
+			if (string.IsNullOrWhiteSpace(rawId))
+			{
+				failure = BulkAssignResult.Failure(
+					CaseActionFailureCode.InvalidAssignment,
+					"'caseIds' must not contain blank case ids."
+				);
+				return false;
+			}
+
+			var trimmedId = rawId.Trim();
+			if (trimmedId.Length > MaxCaseIdLength)
+			{
+				failure = BulkAssignResult.Failure(
+					CaseActionFailureCode.InvalidAssignment,
+					$"'caseIds' entries must be {MaxCaseIdLength} characters or fewer."
+				);
+				return false;
+			}
+
+			if (seen.Add(trimmedId))
+			{
+				deduplicated.Add(trimmedId);
+			}
+		}
+
+		caseIds = deduplicated;
+		return true;
+	}
+
+	private sealed record AssignmentTarget(
+		string AssigneeId,
+		string? AssigneeName,
+		string? ActorName,
+		bool OnlyIfUnassigned
+	);
+
+	private sealed record SingleAssignOutcome(
+		Case? Assigned,
+		BulkAssignCaseFailure? Failure
+	)
+	{
+		[MemberNotNullWhen(true, nameof(Assigned))]
+		[MemberNotNullWhen(false, nameof(Failure))]
+		public bool IsSuccess => Failure is null;
+
+		public static SingleAssignOutcome Succeeded(Case caseRecord) => new(caseRecord, null);
+
+		public static SingleAssignOutcome Failed(string caseId, string reason, string message) =>
+			new(null, new BulkAssignCaseFailure(caseId, reason, message));
+	}
+
+	private async Task<SingleAssignOutcome> AssignCaseAsync(
+		string caseId,
+		AssignmentTarget target,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken
+	)
+	{
 		var caseRecord = await _persistence.GetByIdAsync(caseId, cancellationToken);
 		if (caseRecord is null || !CaseNationScope.Includes(user, caseRecord))
 		{
-			return CaseActionResult.Failure(
-				CaseActionFailureCode.CaseNotFound,
+			return SingleAssignOutcome.Failed(
+				caseId,
+				BulkAssignFailureReasons.NotFound,
 				$"No case exists with id '{caseId}'."
 			);
 		}
 
-		if (RequireNonTerminalState(caseRecord, "assigned") is { } terminalFailure)
+		if (RequireNonTerminalState(caseRecord, "assigned") is { IsSuccess: false } terminalFailure)
 		{
-			return terminalFailure;
+			return SingleAssignOutcome.Failed(
+				caseId,
+				BulkAssignFailureReasons.TerminalState,
+				terminalFailure.Message
+			);
 		}
 
-		var trimmedAssigneeId = assigneeId.Trim();
+		if (target.OnlyIfUnassigned && caseRecord.AssignedToId is not null)
+		{
+			return SingleAssignOutcome.Failed(
+				caseId,
+				BulkAssignFailureReasons.AlreadyAssigned,
+				"Case is already assigned."
+			);
+		}
+
 		var actorUserId = ResolveActorUserId(user);
 
 		// RA-323: every caseworker may assign to anyone, including
 		// re-assigning an already-assigned item — there is no permission
 		// tier to check here any more.
-
-		var snapshotName = string.IsNullOrWhiteSpace(assigneeName) ? null : assigneeName.Trim();
 		var alreadyAssignedToSameUser =
-			string.Equals(caseRecord.AssignedToId, trimmedAssigneeId, StringComparison.Ordinal)
-			&& string.Equals(caseRecord.AssignedToName, snapshotName, StringComparison.Ordinal);
+			!target.OnlyIfUnassigned
+			&& string.Equals(caseRecord.AssignedToId, target.AssigneeId, StringComparison.Ordinal)
+			&& string.Equals(caseRecord.AssignedToName, target.AssigneeName, StringComparison.Ordinal);
 
 		if (alreadyAssignedToSameUser)
 		{
-			// Re-assigning to the same user is a no-op: persist nothing,
-			// write no audit entry, but tell the caller this was a replay
-			// so the endpoint can surface
-			// X-Idempotent-Replay: true and the UI can render an
-			// appropriate state instead of a misleading "newly assigned".
-			return CaseActionResult.IdempotentReplay(caseRecord);
+			// Re-assigning to the same user when onlyIfUnassigned is false is a
+			// no-op: persist nothing and write no audit entry.
+			return SingleAssignOutcome.Succeeded(caseRecord);
 		}
 
 		var previousAssigneeId = caseRecord.AssignedToId;
 		var previousAssigneeName = caseRecord.AssignedToName;
-		caseRecord.AssignedToId = trimmedAssigneeId;
-		caseRecord.AssignedToName = snapshotName;
+		caseRecord.AssignedToId = target.AssigneeId;
+		caseRecord.AssignedToName = target.AssigneeName;
 		caseRecord.AssignedAt = _timeProvider.GetUtcNow().UtcDateTime;
 		caseRecord.AssignedBy = actorUserId
 			?? throw new InvalidOperationException("Actor identity is required for assignment.");
@@ -520,13 +702,13 @@ public sealed class CaseService : ICaseService
 			caseRecord,
 			"assigned",
 			"Assigned",
-			actorName,
+			target.ActorName,
 			user,
 			caseRecord.AssignedAt.Value,
 			new()
 			{
-				["assigneeId"] = trimmedAssigneeId,
-				["assigneeName"] = snapshotName,
+				["assigneeId"] = target.AssigneeId,
+				["assigneeName"] = target.AssigneeName,
 				["previousAssigneeId"] = previousAssigneeId,
 				["previousAssigneeName"] = previousAssigneeName,
 			}
@@ -537,18 +719,35 @@ public sealed class CaseService : ICaseService
 		}
 		catch (CaseConcurrencyException)
 		{
-			return ConcurrencyConflict(caseRecord.Id);
+			if (target.OnlyIfUnassigned)
+			{
+				var reloaded = await _persistence.GetByIdAsync(caseId, cancellationToken);
+				if (reloaded?.AssignedToId is not null)
+				{
+					return SingleAssignOutcome.Failed(
+						caseId,
+						BulkAssignFailureReasons.AlreadyAssigned,
+						"Case is already assigned."
+					);
+				}
+			}
+
+			return SingleAssignOutcome.Failed(
+				caseId,
+				BulkAssignFailureReasons.ConcurrencyConflict,
+				$"Case '{caseRecord.Id}' was modified concurrently. Reload the case and retry."
+			);
 		}
 		_logger.LogInformation(
 			"Case {CaseId} ({CaseType}) assigned from {PreviousAssignee} to {NewAssignee} by {User}",
 			caseRecord.Id,
 			caseRecord.CaseType,
 			previousAssigneeId ?? "(unassigned)",
-			trimmedAssigneeId,
+			target.AssigneeId,
 			DescribeUser(user)
 		);
 
-		return CaseActionResult.Success(caseRecord);
+		return SingleAssignOutcome.Succeeded(caseRecord);
 	}
 
 	public async Task<CaseActionResult> UnassignAsync(
@@ -566,7 +765,7 @@ public sealed class CaseService : ICaseService
 		{
 			return nationFailure;
 		}
-		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
+		if (NormaliseActorField(ref actorName, ActorNameLabel, MaxActorNameLength) is { } nameFailure)
 		{
 			return nameFailure;
 		}
@@ -588,8 +787,7 @@ public sealed class CaseService : ICaseService
 		if (caseRecord.AssignedToId is null)
 		{
 			// Idempotent: already unassigned, nothing to do. Flag as a
-			// replay (as AssignAsync does) so the endpoint can set
-			// X-Idempotent-Replay: true.
+			// replay so the endpoint can set X-Idempotent-Replay: true.
 			return CaseActionResult.IdempotentReplay(caseRecord);
 		}
 
@@ -642,6 +840,19 @@ public sealed class CaseService : ICaseService
 	public const int MaxNoteLength = 4000;
 
 	/// <summary>
+	/// Maximum length of each case id in a bulk assignment request,
+	/// preventing oversized query filters or echoed failure payloads.
+	/// </summary>
+	public const int MaxCaseIdLength = 128;
+
+	/// <summary>
+	/// Maximum length of the assignee's user id, matching
+	/// <c>ClientIdAuthenticationOptions.MaxUserIdLength</c> so the field
+	/// cannot bloat the case document or timeline details.
+	/// </summary>
+	public const int MaxAssigneeIdLength = 128;
+
+	/// <summary>
 	/// Maximum length of the actor's name, recorded on every timeline entry.
 	/// Matches the cap the <c>x-cdp-user-name</c> header had, so the field
 	/// cannot bloat the case document.
@@ -686,7 +897,7 @@ public sealed class CaseService : ICaseService
 		{
 			return nationFailure;
 		}
-		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
+		if (NormaliseActorField(ref actorName, ActorNameLabel, MaxActorNameLength) is { } nameFailure)
 		{
 			return nameFailure;
 		}
