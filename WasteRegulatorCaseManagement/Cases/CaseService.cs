@@ -53,22 +53,6 @@ public interface ICaseService
 	);
 
 	/// <summary>
-	/// Assign (or re-assign) a case to <paramref name="assigneeId"/>,
-	/// snapshotting <paramref name="assigneeName"/> alongside the id so list
-	/// views do not need a separate user lookup. RA-323: every caseworker
-	/// may assign to anyone, including re-assigning an already-assigned
-	/// item — there is no separate permission tier.
-	/// </summary>
-	Task<CaseActionResult> AssignAsync(
-		string caseId,
-		string assigneeId,
-		string? assigneeName,
-		string? actorName,
-		ClaimsPrincipal user,
-		CancellationToken cancellationToken = default
-	);
-
-	/// <summary>
 	/// Assign up to <see cref="CaseService.MaxBulkAssignCount"/> cases to one
 	/// caseworker. Validates the request up front, then processes each
 	/// deduplicated case in its own transaction so eligible cases succeed
@@ -457,31 +441,6 @@ public sealed class CaseService : ICaseService
 
 	public const int MaxBulkAssignCount = 100;
 
-	public async Task<CaseActionResult> AssignAsync(
-		string caseId,
-		string assigneeId,
-		string? assigneeName,
-		string? actorName,
-		ClaimsPrincipal user,
-		CancellationToken cancellationToken = default
-	)
-	{
-		if (!TryValidateAssignmentTarget(
-			assigneeId,
-			assigneeName,
-			actorName,
-			onlyIfUnassigned: false,
-			user,
-			out var target,
-			out var validationFailure
-		))
-		{
-			return validationFailure;
-		}
-
-		return await AssignCaseAsync(caseId, target, user, cancellationToken);
-	}
-
 	public async Task<BulkAssignResult> AssignManyAsync(
 		BulkAssignCommand command,
 		ClaimsPrincipal user,
@@ -701,11 +660,8 @@ public sealed class CaseService : ICaseService
 
 		if (alreadyAssignedToSameUser)
 		{
-			// Re-assigning to the same user is a no-op: persist nothing,
-			// write no audit entry, but tell the caller this was a replay
-			// so the endpoint can surface
-			// X-Idempotent-Replay: true and the UI can render an
-			// appropriate state instead of a misleading "newly assigned".
+			// Re-assigning to the same user when onlyIfUnassigned is false is a
+			// no-op: persist nothing and write no audit entry.
 			return CaseActionResult.IdempotentReplay(caseRecord);
 		}
 
@@ -801,8 +757,7 @@ public sealed class CaseService : ICaseService
 		if (caseRecord.AssignedToId is null)
 		{
 			// Idempotent: already unassigned, nothing to do. Flag as a
-			// replay (as AssignAsync does) so the endpoint can set
-			// X-Idempotent-Replay: true.
+			// replay so the endpoint can set X-Idempotent-Replay: true.
 			return CaseActionResult.IdempotentReplay(caseRecord);
 		}
 

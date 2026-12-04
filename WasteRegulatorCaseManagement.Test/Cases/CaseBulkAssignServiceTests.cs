@@ -480,31 +480,6 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 	}
 
 	[Fact]
-	public async Task AssignAsync_rejects_over_length_assignee_id()
-	{
-		var ct = TestContext.Current.CancellationToken;
-		var persistence = Substitute.For<ICasePersistence>();
-		var service = new CaseService(
-			new CaseRegistry([BuildType()]),
-			persistence,
-			NullLogger<CaseService>.Instance,
-			_time
-		);
-		var overAssigneeId = new string('a', CaseService.MaxAssigneeIdLength + 1);
-
-		var result = await service.AssignAsync("c1", overAssigneeId, "Alice", "Alice", User("alice-1"), ct);
-
-		using var scope = new AssertionScope();
-		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.InvalidAssignment });
-		await persistence.DidNotReceive().GetByIdAsync(Arg.Any<string>(), ct);
-		await persistence.DidNotReceive().ReplaceAsync(
-			Arg.Any<Case>(),
-			Arg.Any<CaseCompletionEnvelopeContent?>(),
-			ct
-		);
-	}
-
-	[Fact]
 	public async Task Validation_failures_reject_before_touching_persistence()
 	{
 		var ct = TestContext.Current.CancellationToken;

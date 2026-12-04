@@ -543,7 +543,7 @@ public class CaseServiceTests : IAsyncDisposable
 	}
 
 	[Fact]
-	public async Task AssignAsync_returns_missing_actor_identity_when_user_id_claim_is_whitespace()
+	public async Task AssignManyAsync_returns_missing_actor_identity_when_user_id_claim_is_whitespace()
 	{
 		// Covers ResolveActorUserId's `string.IsNullOrWhiteSpace(id)` branch
 		// for a claim that is *present* but blank, distinct from the
@@ -558,11 +558,8 @@ public class CaseServiceTests : IAsyncDisposable
 		);
 
 		var result = await BuildService(type)
-			.AssignAsync(
-				caseRecord.Id,
-				"alice-1",
-				"Alice",
-				actorName: null,
+			.AssignManyAsync(
+				new BulkAssignCommand([caseRecord.Id], "alice-1", "Alice", ActorName: null),
 				user,
 				TestContext.Current.CancellationToken
 			);
@@ -571,121 +568,6 @@ public class CaseServiceTests : IAsyncDisposable
 	}
 
 	// ---------------------- Assignment ----------------------
-
-	[Fact]
-	public async Task Assign_records_assignee_with_snapshot_and_audit_metadata()
-	{
-		var type = BuildType();
-		var caseRecord = await SeedAsync();
-
-		var actor = UserWithRoles("actor-1", "assign");
-		var result = await BuildService(type)
-			.AssignAsync(
-				caseRecord.Id,
-				"alice-1",
-				"Alice Example",
-				actorName: null,
-				actor,
-				TestContext.Current.CancellationToken
-			);
-
-		result.IsSuccess.Should().BeTrue();
-		var fetched = await GetAsync(caseRecord.Id);
-		fetched.Should().BeEquivalentTo(
-			new
-			{
-				AssignedToId = "alice-1",
-				AssignedToName = "Alice Example",
-				AssignedAt = TickedNow,
-				AssignedBy = "actor-1",
-				LastModifiedAt = TickedNow,
-				Version = 1,
-			}
-		);
-	}
-
-	[Fact]
-	public async Task Assign_re_assignment_replaces_previous_assignee()
-	{
-		var type = BuildType();
-		var caseRecord = await SeedAsync(configure: w =>
-		{
-			w.AssignedToId = "bob-1";
-			w.AssignedToName = "Bob";
-			w.AssignedAt = InitialNow;
-			w.AssignedBy = "old-actor";
-		});
-
-		var actor = UserWithRoles("actor-1", "assign");
-		var result = await BuildService(type)
-			.AssignAsync(
-				caseRecord.Id,
-				"carol-1",
-				"Carol",
-				actorName: null,
-				actor,
-				TestContext.Current.CancellationToken
-			);
-
-		result.IsSuccess.Should().BeTrue();
-		var fetched = await GetAsync(caseRecord.Id);
-		fetched.Should().BeEquivalentTo(new { AssignedToId = "carol-1", AssignedToName = "Carol", AssignedBy = "actor-1" });
-	}
-
-	[Fact]
-	public async Task Assign_is_idempotent_when_assignee_unchanged()
-	{
-		var type = BuildType();
-		var caseRecord = await SeedAsync(configure: w =>
-		{
-			w.AssignedToId = "alice-1";
-			w.AssignedToName = "Alice";
-			w.AssignedAt = InitialNow;
-			w.AssignedBy = "old-actor";
-		});
-
-		var actor = UserWithRoles("actor-1", "assign");
-		var result = await BuildService(type)
-			.AssignAsync(
-				caseRecord.Id,
-				"alice-1",
-				"Alice",
-				actorName: null,
-				actor,
-				TestContext.Current.CancellationToken
-			);
-
-		result.IsSuccess.Should().BeTrue();
-		var fetched = await GetAsync(caseRecord.Id);
-
-		using var scope = new AssertionScope();
-		result.IsIdempotentReplay.Should().BeTrue(
-			"re-assigning to the same user must be flagged as a replay so "
-				+ "the endpoint can set X-Idempotent-Replay: true"
-		);
-		fetched.Should().BeEquivalentTo(new { AssignedAt = InitialNow, AssignedBy = "old-actor", Version = 0 });
-	}
-
-	[Fact]
-	public async Task AssignAsync_returns_missing_actor_identity_when_no_user_id_claim()
-	{
-		var type = BuildType();
-		var caseRecord = await SeedAsync();
-
-		var result = await BuildService(type)
-			.AssignAsync(
-				caseRecord.Id,
-				"alice-1",
-				"Alice",
-				actorName: null,
-				UserWithoutActorId(),
-				TestContext.Current.CancellationToken
-			);
-
-		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.MissingActorIdentity });
-		var fetched = await GetAsync(caseRecord.Id);
-		fetched.AssignedToId.Should().BeNull();
-	}
 
 	[Fact]
 	public async Task UnassignAsync_returns_missing_actor_identity_when_no_user_id_claim()
@@ -742,11 +624,8 @@ public class CaseServiceTests : IAsyncDisposable
 
 		var actor = UserWithRoles("actor-1", "assign");
 		var result = await BuildService(type)
-			.AssignAsync(
-				caseRecord.Id,
-				"alice-1",
-				"Alice",
-				actorName: null,
+			.AssignManyAsync(
+				new BulkAssignCommand([caseRecord.Id], "alice-1", "Alice", ActorName: null),
 				actor,
 				TestContext.Current.CancellationToken
 			);
@@ -754,13 +633,14 @@ public class CaseServiceTests : IAsyncDisposable
 		var fetched = await GetAsync(caseRecord.Id);
 
 		using var scope = new AssertionScope();
-		result.Should().BeEquivalentTo(
-			new { IsSuccess = false, FailureCode = CaseActionFailureCode.TerminalState, IsIdempotentReplay = false }
-		);
-		result.Message.Should().Contain(stateId);
+		result.IsSuccess.Should().BeTrue();
+		result.Assigned.Should().BeEmpty();
+		var failure = result.Failed.Should().ContainSingle().Subject;
+		failure.Should().BeEquivalentTo(new { CaseId = caseRecord.Id, Reason = BulkAssignFailureReasons.TerminalState });
+		failure.Message.Should().Contain(stateId);
 		// RA-358: the message is rendered verbatim to the user, so it must
 		// never carry the system-generated case id.
-		result.Message.Should().NotContain(caseRecord.Id.ToString());
+		failure.Message.Should().NotContain(caseRecord.Id.ToString());
 
 		fetched.Should().BeEquivalentTo(new { AssignedToId = (string?)null, Version = 0 });
 		fetched.Timeline.Should().BeEmpty();
@@ -803,7 +683,7 @@ public class CaseServiceTests : IAsyncDisposable
 	public async Task Assign_terminal_check_runs_before_the_idempotent_replay_shortcut()
 	{
 		// Re-assigning a closed case to whoever already holds it must still be
-		// refused rather than answered with a misleading 200 + replay header.
+		// refused rather than treated as an idempotent no-op.
 		var type = BuildTypeWithTerminalStates();
 		var caseRecord = await SeedAsync(
 			stateId: "withdrawn",
@@ -817,16 +697,17 @@ public class CaseServiceTests : IAsyncDisposable
 		);
 
 		var result = await BuildService(type)
-			.AssignAsync(
-				caseRecord.Id,
-				"alice-1",
-				"Alice",
-				actorName: null,
+			.AssignManyAsync(
+				new BulkAssignCommand([caseRecord.Id], "alice-1", "Alice", ActorName: null, OnlyIfUnassigned: false),
 				UserWithRoles("actor-1", "assign"),
 				TestContext.Current.CancellationToken
 			);
 
-		result.Should().BeEquivalentTo(new { FailureCode = CaseActionFailureCode.TerminalState, IsIdempotentReplay = false });
+		using var scope = new AssertionScope();
+		result.Assigned.Should().BeEmpty();
+		result.Failed.Should().BeEquivalentTo([
+			new { CaseId = caseRecord.Id, Reason = BulkAssignFailureReasons.TerminalState },
+		]);
 	}
 
 	[Fact]
@@ -868,16 +749,15 @@ public class CaseServiceTests : IAsyncDisposable
 		);
 
 		var result = await BuildService(BuildType())
-			.AssignAsync(
-				caseRecord.Id,
-				"alice-1",
-				"Alice",
-				actorName: null,
+			.AssignManyAsync(
+				new BulkAssignCommand([caseRecord.Id], "alice-1", "Alice", ActorName: null),
 				UserWithRoles("actor-1", "assign"),
 				TestContext.Current.CancellationToken
 			);
 
-		result.FailureCode.Should().Be(CaseActionFailureCode.TerminalState);
+		result.Failed.Should().BeEquivalentTo([
+			new { CaseId = caseRecord.Id, Reason = BulkAssignFailureReasons.TerminalState },
+		]);
 	}
 
 	[Fact]
@@ -888,16 +768,14 @@ public class CaseServiceTests : IAsyncDisposable
 		var caseRecord = await SeedAsync(stateId: "some-unmodelled-state");
 
 		var result = await BuildService(BuildType())
-			.AssignAsync(
-				caseRecord.Id,
-				"alice-1",
-				"Alice",
-				actorName: null,
+			.AssignManyAsync(
+				new BulkAssignCommand([caseRecord.Id], "alice-1", "Alice", ActorName: null),
 				UserWithRoles("actor-1", "assign"),
 				TestContext.Current.CancellationToken
 			);
 
 		result.IsSuccess.Should().BeTrue();
+		result.Assigned.Should().ContainSingle(c => c.Id == caseRecord.Id);
 		(await GetAsync(caseRecord.Id)).AssignedToId.Should().Be("alice-1");
 	}
 
@@ -939,11 +817,8 @@ public class CaseServiceTests : IAsyncDisposable
 		var caseRecord = await SeedUnresolvableTemplateItemAsync();
 
 		var result = await BuildService(BuildType())
-			.AssignAsync(
-				caseRecord.Id,
-				"alice-1",
-				"Alice",
-				actorName: null,
+			.AssignManyAsync(
+				new BulkAssignCommand([caseRecord.Id], "alice-1", "Alice", ActorName: null),
 				UserWithRoles("actor-1", "assign"),
 				TestContext.Current.CancellationToken
 			);
@@ -951,8 +826,10 @@ public class CaseServiceTests : IAsyncDisposable
 		var fetched = await GetAsync(caseRecord.Id);
 
 		using var scope = new AssertionScope();
-		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.UnknownAction });
-		result.Message.Should().NotContain(caseRecord.Id.ToString());
+		result.Assigned.Should().BeEmpty();
+		var failure = result.Failed.Should().ContainSingle().Subject;
+		failure.Should().BeEquivalentTo(new { CaseId = caseRecord.Id, Reason = BulkAssignFailureReasons.TerminalState });
+		failure.Message.Should().NotContain(caseRecord.Id.ToString());
 
 		fetched.Should().BeEquivalentTo(new { AssignedToId = "bob-1", Version = 0 });
 		fetched.Timeline.Should().BeEmpty();
@@ -978,37 +855,6 @@ public class CaseServiceTests : IAsyncDisposable
 	}
 
 	[Fact]
-	public async Task Assign_blank_assignee_id_is_rejected()
-	{
-		var type = BuildType();
-		var caseRecord = await SeedAsync();
-
-		var actor = UserWithRoles("actor-1", "assign");
-		var result = await BuildService(type)
-			.AssignAsync(caseRecord.Id, "   ", null, actorName: null, actor, TestContext.Current.CancellationToken);
-
-		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.InvalidAssignment });
-	}
-
-	[Fact]
-	public async Task Assign_returns_not_found_when_case_missing()
-	{
-		var type = BuildType();
-		var actor = UserWithRoles("actor-1", "assign");
-		var result = await BuildService(type)
-			.AssignAsync(
-				Ulid.NewUlid().ToString(),
-				"alice-1",
-				"Alice",
-				actorName: null,
-				actor,
-				TestContext.Current.CancellationToken
-			);
-
-		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.CaseNotFound });
-	}
-
-	[Fact]
 	public async Task Unassign_returns_not_found_when_case_missing()
 	{
 		var type = BuildType();
@@ -1017,57 +863,6 @@ public class CaseServiceTests : IAsyncDisposable
 			.UnassignAsync(Ulid.NewUlid().ToString(), actorName: null, actor, TestContext.Current.CancellationToken);
 
 		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.CaseNotFound });
-	}
-
-	[Fact]
-	public async Task Assign_standard_user_can_self_assign_unassigned_item()
-	{
-		var type = BuildType();
-		var caseRecord = await SeedAsync();
-
-		var actor = UserWithRoles("alice-1", "standard");
-		var result = await BuildService(type)
-			.AssignAsync(
-				caseRecord.Id,
-				"alice-1",
-				"Alice",
-				actorName: null,
-				actor,
-				TestContext.Current.CancellationToken
-			);
-
-		result.IsSuccess.Should().BeTrue();
-		var fetched = await GetAsync(caseRecord.Id);
-		fetched.AssignedToId.Should().Be("alice-1");
-	}
-
-	[Fact]
-	public async Task Assign_standard_user_can_assign_to_someone_else( /* RA-323 */
-	)
-	{
-		// RA-323: every caseworker holds the same role, so a caller without
-		// any special role can still assign/re-assign to anyone.
-		var type = BuildType();
-		var caseRecord = await SeedAsync(configure: w =>
-		{
-			w.AssignedToId = "bob-1";
-			w.AssignedToName = "Bob";
-		});
-
-		var actor = UserWithRoles("alice-1", "standard");
-		var result = await BuildService(type)
-			.AssignAsync(
-				caseRecord.Id,
-				"carol-1",
-				"Carol",
-				actorName: null,
-				actor,
-				TestContext.Current.CancellationToken
-			);
-
-		result.IsSuccess.Should().BeTrue();
-		var fetched = await GetAsync(caseRecord.Id);
-		fetched.AssignedToId.Should().Be("carol-1");
 	}
 
 	[Fact]
@@ -1238,11 +1033,8 @@ public class CaseServiceTests : IAsyncDisposable
 		var caseRecord = await SeedAsync();
 
 		var result = await BuildService(type)
-			.AssignAsync(
-				caseRecord.Id,
-				"alice-1",
-				"Alice Example",
-				actorName: "  Gwŷn Caseworker  ",
+			.AssignManyAsync(
+				new BulkAssignCommand([caseRecord.Id], "alice-1", "Alice Example", "  Gwŷn Caseworker  "),
 				User(),
 				TestContext.Current.CancellationToken
 			);
@@ -1253,7 +1045,6 @@ public class CaseServiceTests : IAsyncDisposable
 	}
 
 	[Theory]
-	[InlineData("assign")]
 	[InlineData("unassign")]
 	[InlineData("note")]
 	[InlineData("action")]
@@ -1269,7 +1060,6 @@ public class CaseServiceTests : IAsyncDisposable
 
 		var result = operation switch
 		{
-			"assign" => await service.AssignAsync(caseRecord.Id, "alice-1", "Alice", actorName, User(), ct),
 			"unassign" => await service.UnassignAsync(caseRecord.Id, actorName, User(), ct),
 			"note" => await service.AddNoteAsync(caseRecord.Id, "Checked.", actorName, User(), ct),
 			_ => await service.ApplyActionAsync(
@@ -1471,11 +1261,8 @@ public class CaseServiceTests : IAsyncDisposable
 
 		var actor = UserWithRoles("alice-1", "assign");
 		await BuildService(type)
-			.AssignAsync(
-				caseRecord.Id,
-				"carol-1",
-				"Carol Example",
-				actorName: null,
+			.AssignManyAsync(
+				new BulkAssignCommand([caseRecord.Id], "carol-1", "Carol Example", ActorName: null, OnlyIfUnassigned: false),
 				actor,
 				TestContext.Current.CancellationToken
 			);
@@ -1498,46 +1285,6 @@ public class CaseServiceTests : IAsyncDisposable
 				},
 			]
 		);
-	}
-
-	[Fact]
-	public async Task Audit_Assign_idempotent_call_does_not_append_an_entry()
-	{
-		var type = BuildType();
-		var caseRecord = await SeedAsync(configure: w =>
-		{
-			w.AssignedToId = "alice-1";
-			w.AssignedToName = "Alice";
-		});
-
-		var actor = UserWithRoles("actor-1", "assign");
-		await BuildService(type)
-			.AssignAsync(
-				caseRecord.Id,
-				"alice-1",
-				"Alice",
-				actorName: null,
-				actor,
-				TestContext.Current.CancellationToken
-			);
-
-		var fetched = await GetAsync(caseRecord.Id);
-		fetched.Timeline.Should().BeEmpty();
-	}
-
-	[Fact]
-	public async Task Audit_Assign_validation_failure_does_not_append_an_entry()
-	{
-		var type = BuildType();
-		var caseRecord = await SeedAsync();
-
-		var actor = UserWithRoles("alice-1", "standard");
-		var result = await BuildService(type)
-			.AssignAsync(caseRecord.Id, "   ", "Bob", actorName: null, actor, TestContext.Current.CancellationToken);
-
-		result.IsSuccess.Should().BeFalse();
-		var fetched = await GetAsync(caseRecord.Id);
-		fetched.Timeline.Should().BeEmpty();
 	}
 
 	[Fact]
@@ -1636,9 +1383,9 @@ public class CaseServiceTests : IAsyncDisposable
 	public async Task Audit_log_is_chronological_across_a_sequence_of_actions()
 	{
 		// RA-410: the middle step used to be CompleteTaskAsync; the task
-		// framework is gone, so AssignAsync stands in as the second of three
-		// distinct engine mutations — the ordering behaviour under test does
-		// not depend on which mutations they are.
+		// framework is gone, so AssignManyAsync stands in as the second of
+		// three distinct engine mutations — the ordering behaviour under test
+		// does not depend on which mutations they are.
 		var type = BuildType(
 			transitions: [new CaseTransition("approve", "Approve", "submitted", "approved")]
 		);
@@ -1660,11 +1407,8 @@ public class CaseServiceTests : IAsyncDisposable
 			TestContext.Current.CancellationToken
 		);
 		time.Advance(TimeSpan.FromMinutes(1));
-		await service.AssignAsync(
-			caseRecord.Id,
-			"alice-1",
-			"Alice Example",
-			actorName: "Alice Example",
+		await service.AssignManyAsync(
+			new BulkAssignCommand([caseRecord.Id], "alice-1", "Alice Example", "Alice Example"),
 			AuditUser(),
 			TestContext.Current.CancellationToken
 		);

@@ -1471,7 +1471,7 @@ public class CaseEndpointsTests
 	}
 
 	[Fact]
-	public async Task Assign_maps_concurrency_conflict_to_a_409_problem()
+	public async Task Unassign_maps_concurrency_conflict_to_a_409_problem()
 	{
 		// Covers ToHttpResult's ConcurrencyConflict switch arm, which shares
 		// its target (409, "Action not allowed") with TerminalState but is
@@ -1484,10 +1484,8 @@ public class CaseEndpointsTests
 		var engine = Substitute.For<ICaseService>();
 		var caseId = Ulid.NewUlid().ToString();
 		engine
-			.AssignAsync(
+			.UnassignAsync(
 				caseId,
-				Arg.Any<string>(),
-				Arg.Any<string?>(),
 				Arg.Any<string?>(),
 				Arg.Any<System.Security.Claims.ClaimsPrincipal>(),
 				Arg.Any<CancellationToken>()
@@ -1499,7 +1497,6 @@ public class CaseEndpointsTests
 				)
 			);
 
-		var body = new AssignCaseRequest(AssigneeId: "alice-1");
 		var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
 		{
 			User = new System.Security.Claims.ClaimsPrincipal(
@@ -1507,8 +1504,8 @@ public class CaseEndpointsTests
 			),
 		};
 
-		var result = await CaseEndpoints.Assign(
-			caseId, body, httpContext, engine, cancellationToken);
+		var result = await CaseEndpoints.Unassign(
+			caseId, body: null, httpContext, engine, cancellationToken);
 
 		var problem = result.Result.Should().BeOfType<ProblemHttpResult>().Subject;
 		problem.StatusCode.Should().Be(Microsoft.AspNetCore.Http.StatusCodes.Status409Conflict);
@@ -1750,231 +1747,6 @@ public class CaseEndpointsTests
 	}
 
 	[Fact]
-	public async Task Assign_persists_assignee_snapshot_and_returns_updated_response()
-	{
-		var cancellationToken = TestContext.Current.CancellationToken;
-		await using var factory = NewFactory(userId: "actor-1");
-		using var client = factory.CreateClient();
-
-		var id = Ulid.NewUlid().ToString();
-		await factory.SeedAsync(
-			new Case
-			{
-				SourceSystemId = Ulid.NewUlid().ToString(),
-				CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
-				Nation = "ENGLAND",
-				OrgId = "test-org",
-				Id = id,
-				CaseType = CaseType,
-				StateId = "submitted",
-				SubmittedBy = "test-client",
-			},
-			cancellationToken
-		);
-
-		var response = await client.PostAsJsonAsync(
-			$"/cases/{id}/assign",
-			new { assigneeId = "alice-1", assigneeName = "Alice Example" },
-			cancellationToken
-		);
-
-		response.StatusCode.Should().Be(HttpStatusCode.OK);
-		var body = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<CaseResponse>(cancellationToken));
-		var persisted = TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(id, cancellationToken));
-
-		using var scope = new AssertionScope();
-		body.Should().BeEquivalentTo(
-			new
-			{
-				AssignedToId = "alice-1",
-				AssignedToName = "Alice Example",
-				AssignedBy = "actor-1",
-			}
-		);
-		body.AssignedAt.Should().NotBeNull();
-		persisted.Should().BeEquivalentTo(new { AssignedToId = "alice-1", Version = 1 });
-	}
-
-	[Fact]
-	public async Task Assign_records_the_actor_name_from_the_body_on_the_timeline()
-	{
-		// Arrange
-		var cancellationToken = TestContext.Current.CancellationToken;
-		await using var factory = NewFactory(userId: "actor-1");
-		using var client = factory.CreateClient();
-		var id = Ulid.NewUlid().ToString();
-		await factory.SeedAsync(
-			new Case
-			{
-				SourceSystemId = Ulid.NewUlid().ToString(),
-				CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
-				Nation = "ENGLAND",
-				OrgId = "test-org",
-				Id = id,
-				CaseType = CaseType,
-				StateId = "submitted",
-				SubmittedBy = "test-client",
-			},
-			cancellationToken
-		);
-
-		// Act
-		var response = await client.PostAsJsonAsync(
-			$"/cases/{id}/assign",
-			new { assigneeId = "alice-1", assigneeName = "Alice Example", actorName = "Gwŷn Caseworker" },
-			cancellationToken
-		);
-
-		// Assert
-		response.StatusCode.Should().Be(HttpStatusCode.OK);
-		var persisted = await factory.Persistence.GetByIdAsync(id, cancellationToken);
-		persisted!.Timeline.Should().ContainSingle(e => e.Action == "assigned")
-			.Which.Should().BeEquivalentTo(new { PerformedById = "actor-1", PerformedByName = "Gwŷn Caseworker" });
-	}
-
-	[Fact]
-	public async Task Assign_returns_400_when_assigneeId_missing()
-	{
-		var cancellationToken = TestContext.Current.CancellationToken;
-		await using var factory = NewFactory(userId: "actor-1");
-		using var client = factory.CreateClient();
-
-		var id = Ulid.NewUlid().ToString();
-		await factory.SeedAsync(
-			new Case
-			{
-				SourceSystemId = Ulid.NewUlid().ToString(),
-				CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
-				Nation = "ENGLAND",
-				OrgId = "test-org",
-				Id = id,
-				CaseType = CaseType,
-				StateId = "submitted",
-				SubmittedBy = "test-client",
-			},
-			cancellationToken
-		);
-
-		var response = await client.PostAsJsonAsync(
-			$"/cases/{id}/assign",
-			new { },
-			cancellationToken
-		);
-
-		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-	}
-
-	[Fact]
-	public async Task Assign_returns_bad_request_when_body_is_not_a_json_object()
-	{
-		var cancellationToken = TestContext.Current.CancellationToken;
-		await using var factory = NewFactory(userId: "actor-1");
-		using var client = factory.CreateClient();
-
-		var id = Ulid.NewUlid().ToString();
-		await factory.SeedAsync(
-			new Case
-			{
-				SourceSystemId = Ulid.NewUlid().ToString(),
-				CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
-				Nation = "ENGLAND",
-				OrgId = "test-org",
-				Id = id,
-				CaseType = CaseType,
-				StateId = "submitted",
-				SubmittedBy = "test-client",
-			},
-			cancellationToken
-		);
-
-		var content = new StringContent("[1,2,3]", System.Text.Encoding.UTF8, "application/json");
-		var response = await client.PostAsync($"/cases/{id}/assign", content, cancellationToken);
-
-		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-	}
-
-	[Fact]
-	public async Task Assign_rejects_a_non_string_assigneeName()
-	{
-		var cancellationToken = TestContext.Current.CancellationToken;
-		await using var factory = NewFactory(userId: "actor-1");
-		using var client = factory.CreateClient();
-
-		var id = Ulid.NewUlid().ToString();
-		await factory.SeedAsync(
-			new Case
-			{
-				SourceSystemId = Ulid.NewUlid().ToString(),
-				CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
-				Nation = "ENGLAND",
-				OrgId = "test-org",
-				Id = id,
-				CaseType = CaseType,
-				StateId = "submitted",
-				SubmittedBy = "test-client",
-			},
-			cancellationToken
-		);
-
-		var response = await client.PostAsJsonAsync(
-			$"/cases/{id}/assign",
-			new { assigneeId = "alice-1", assigneeName = 42 },
-			cancellationToken
-		);
-
-		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-	}
-
-	[Fact]
-	public async Task Assign_succeeds_when_standard_user_assigns_to_someone_else()
-	{
-		// RA-323: every caseworker holds the same role.
-		var cancellationToken = TestContext.Current.CancellationToken;
-		await using var factory = NewFactory(userId: "alice-1");
-		using var client = factory.CreateClient();
-
-		var id = Ulid.NewUlid().ToString();
-		await factory.SeedAsync(
-			new Case
-			{
-				SourceSystemId = Ulid.NewUlid().ToString(),
-				CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
-				Nation = "ENGLAND",
-				OrgId = "test-org",
-				Id = id,
-				CaseType = CaseType,
-				StateId = "submitted",
-				SubmittedBy = "test-client",
-			},
-			cancellationToken
-		);
-
-		var response = await client.PostAsJsonAsync(
-			$"/cases/{id}/assign",
-			new { assigneeId = "bob-1", assigneeName = "Bob" },
-			cancellationToken
-		);
-
-		response.StatusCode.Should().Be(HttpStatusCode.OK);
-	}
-
-	[Fact]
-	public async Task Assign_returns_404_when_case_missing()
-	{
-		var cancellationToken = TestContext.Current.CancellationToken;
-		await using var factory = NewFactory(userId: "actor-1");
-		using var client = factory.CreateClient();
-
-		var response = await client.PostAsJsonAsync(
-			$"/cases/{Ulid.NewUlid().ToString()}/assign",
-			new { assigneeId = "alice-1", assigneeName = "Alice" },
-			cancellationToken
-		);
-
-		response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-	}
-
-	[Fact]
 	public async Task Unassign_clears_assignment_when_actor_has_assign_role()
 	{
 		var cancellationToken = TestContext.Current.CancellationToken;
@@ -2110,48 +1882,6 @@ public class CaseEndpointsTests
 	}
 
 	[Fact]
-	public async Task Assign_to_same_user_sets_idempotent_replay_header_and_does_not_persist()
-	{
-		var cancellationToken = TestContext.Current.CancellationToken;
-		await using var factory = NewFactory(userId: "actor-1");
-		using var client = factory.CreateClient();
-
-		var id = Ulid.NewUlid().ToString();
-		await factory.SeedAsync(
-			new Case
-			{
-				SourceSystemId = Ulid.NewUlid().ToString(),
-				CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
-				Nation = "ENGLAND",
-				OrgId = "test-org",
-				Id = id,
-				CaseType = CaseType,
-				StateId = "submitted",
-				SubmittedBy = "test-client",
-				AssignedToId = "alice-1",
-				AssignedToName = "Alice Example",
-				AssignedAt = new DateTime(2026, 4, 27, 9, 0, 0, DateTimeKind.Utc),
-				AssignedBy = "earlier-actor",
-			},
-			cancellationToken
-		);
-
-		var response = await client.PostAsJsonAsync(
-			$"/cases/{id}/assign",
-			new { assigneeId = "alice-1", assigneeName = "Alice Example" },
-			cancellationToken
-		);
-
-		response.StatusCode.Should().Be(HttpStatusCode.OK);
-		response.Headers.TryGetValues("X-Idempotent-Replay", out var values).Should().BeTrue();
-		var persisted = TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(id, cancellationToken));
-
-		using var scope = new AssertionScope();
-		values.Should().Equal("true");
-		persisted.Should().BeEquivalentTo(new { Version = 0 });
-	}
-
-	[Fact]
 	public async Task Unassign_already_unassigned_sets_idempotent_replay_header_and_does_not_persist()
 	{
 		var cancellationToken = TestContext.Current.CancellationToken;
@@ -2203,56 +1933,6 @@ public class CaseEndpointsTests
 		new("approved", "Approved", IsTerminal: true),
 		new("rejected", "Rejected", IsTerminal: true),
 	];
-
-	[Theory]
-	[InlineData("withdrawn")]
-	[InlineData("approved")]
-	[InlineData("rejected")]
-	public async Task Assign_returns_409_problem_when_case_is_terminal(string stateId)
-	{
-		var cancellationToken = TestContext.Current.CancellationToken;
-		await using var factory = NewFactory(userId: "actor-1", states: TerminalStateMachine);
-		using var client = factory.CreateClient();
-
-		var id = Ulid.NewUlid().ToString();
-		await factory.SeedAsync(
-			new Case
-			{
-				SourceSystemId = Ulid.NewUlid().ToString(),
-				CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
-				Nation = "ENGLAND",
-				OrgId = "test-org",
-				Id = id,
-				CaseType = CaseType,
-				StateId = stateId,
-				SubmittedBy = "test-client",
-			},
-			cancellationToken
-		);
-
-		var response = await client.PostAsJsonAsync(
-			$"/cases/{id}/assign",
-			new { assigneeId = "alice-1", assigneeName = "Alice Example" },
-			cancellationToken
-		);
-
-		response.StatusCode.Should().Be(HttpStatusCode.Conflict);
-		var problem = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken));
-		var persisted = TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(id, cancellationToken));
-
-		using var scope = new AssertionScope();
-		response.Headers.Contains("X-Idempotent-Replay").Should().BeFalse();
-		problem.Should().BeEquivalentTo(new { Title = "Action not allowed", Status = 409 });
-		problem.Detail.Should().Contain(stateId).And.NotContain(id.ToString());
-		persisted.Should().BeEquivalentTo(
-			new
-			{
-				AssignedToId = (string?)null,
-				Version = 0,
-				Timeline = Array.Empty<CaseTimelineEntry>(),
-			}
-		);
-	}
 
 	[Theory]
 	[InlineData("withdrawn")]
@@ -2334,8 +2014,8 @@ public class CaseEndpointsTests
 		);
 
 		var assign = await client.PostAsJsonAsync(
-			$"/cases/{id}/assign",
-			new { assigneeId = "alice-1", assigneeName = "Alice Example" },
+			"/cases/assign",
+			new { caseIds = new[] { id }, assigneeId = "alice-1", assigneeName = "Alice Example" },
 			cancellationToken
 		);
 		assign.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -2699,14 +2379,6 @@ public class CaseEndpointsTests
 			new("POST", "/cases/{id}/actions/approve", null)
 			{
 				TestDisplayName = "ApplyAction",
-			},
-			new(
-				"POST",
-				"/cases/{id}/assign",
-				new { assigneeId = "alice-1", assigneeName = "Alice" }
-			)
-			{
-				TestDisplayName = "Assign",
 			},
 			new("POST", "/cases/{id}/unassign", null) { TestDisplayName = "Unassign" },
 			new("POST", "/cases/{id}/notes", new { text = "anything" })

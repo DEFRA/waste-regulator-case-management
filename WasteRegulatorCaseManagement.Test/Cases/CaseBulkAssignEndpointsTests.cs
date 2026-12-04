@@ -307,9 +307,94 @@ public class CaseBulkAssignEndpointsTests
 		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 	}
 
+	[Fact]
+	public async Task Bulk_assign_returns_bad_request_when_body_is_not_a_json_object()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		await using var factory = new BulkAssignFactory(_fixture, userId: "alice-1");
+		using var client = factory.CreateClient();
+
+		var response = await client.PostAsync(
+			"/cases/assign",
+			new StringContent("[1,2,3]", Encoding.UTF8, "application/json"),
+			ct
+		);
+
+		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+	}
+
+	[Fact]
+	public async Task Bulk_assign_rejects_a_non_string_assigneeName()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		await using var factory = new BulkAssignFactory(_fixture, userId: "alice-1");
+		using var client = factory.CreateClient();
+
+		var response = await client.PostAsJsonAsync(
+			"/cases/assign",
+			new { caseIds = new[] { Ulid.NewUlid().ToString() }, assigneeId = "alice-1", assigneeName = 42 },
+			ct
+		);
+
+		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+	}
+
+	[Fact]
+	public async Task Bulk_assign_records_the_actor_name_from_the_body_on_the_timeline()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		await using var factory = new BulkAssignFactory(_fixture, userId: "actor-1");
+		using var client = factory.CreateClient();
+
+		var seeded = NewCsocCase();
+		await factory.SeedAsync(seeded, ct);
+
+		var response = await client.PostAsJsonAsync(
+			"/cases/assign",
+			new
+			{
+				caseIds = new[] { seeded.Id },
+				assigneeId = "alice-1",
+				assigneeName = "Alice Example",
+				actorName = "Gwŷn Caseworker",
+			},
+			ct
+		);
+
+		response.StatusCode.Should().Be(HttpStatusCode.OK);
+		var persisted = TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(seeded.Id, ct));
+		persisted.Timeline.Should().ContainSingle(e => e.Action == "assigned")
+			.Which.Should().BeEquivalentTo(new { PerformedById = "actor-1", PerformedByName = "Gwŷn Caseworker" });
+	}
+
+	[Fact]
+	public async Task Bulk_assign_operates_on_item_regardless_of_submitter()
+	{
+		// ADR-0005: authorization is the frontend's responsibility, so the
+		// backend must accept any authenticated caller regardless of who
+		// submitted the case.
+		var ct = TestContext.Current.CancellationToken;
+		await using var factory = new BulkAssignFactory(_fixture, userId: "actor-1");
+		using var client = factory.CreateClient();
+
+		var seeded = NewCsocCase(submittedBy: "other-tenant");
+		await factory.SeedAsync(seeded, ct);
+
+		var response = await client.PostAsJsonAsync(
+			"/cases/assign",
+			new { caseIds = new[] { seeded.Id }, assigneeId = "alice-1", assigneeName = "Alice" },
+			ct
+		);
+
+		response.StatusCode.Should().Be(HttpStatusCode.OK);
+		var body = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<BulkAssignCasesResponse>(ct));
+		body.Assigned.Should().ContainSingle(c => c.Id == seeded.Id && c.AssignedToId == "alice-1");
+	}
+
 	private static Case NewCsocCase(
 		string producerType = "DIRECT_PRODUCER",
 		string nation = "ENGLAND",
+		string submittedBy = "case-intake-processor",
 		Action<Case>? configure = null
 	)
 	{
@@ -323,7 +408,7 @@ public class CaseBulkAssignEndpointsTests
 			ProducerType = producerType,
 			CaseType = "CSoC",
 			StateId = "SUBMITTED",
-			SubmittedBy = "case-intake-processor",
+			SubmittedBy = submittedBy,
 		};
 		configure?.Invoke(caseRecord);
 		return caseRecord;

@@ -133,23 +133,6 @@ public static class CaseEndpoints
 			.RequireAuthorization();
 
 		group
-			.MapPost("/{id}/assign", Assign)
-			.WithName("AssignCase")
-			.WithSummary("Assign a case to a caseworker")
-			.WithDescription(
-				"Assigns or reassigns the case. Assigning it to its current assignee changes nothing and "
-					+ "returns `X-Idempotent-Replay: true`. A concluded case cannot be assigned and returns 409."
-			)
-			.ProducesProblem(StatusCodes.Status400BadRequest)
-			.ProducesProblem(StatusCodes.Status401Unauthorized)
-			.ProducesProblem(StatusCodes.Status403Forbidden)
-			.ProducesProblem(StatusCodes.Status404NotFound)
-			.ProducesProblem(StatusCodes.Status409Conflict)
-			.DisableValidation()
-			.WithMetadata(new RequestSizeLimitAttribute(MaxAssignBodyBytes))
-			.RequireAuthorization();
-
-		group
 			.MapPost("/{id}/unassign", Unassign)
 			.WithName("UnassignCase")
 			.WithSummary("Unassign a case")
@@ -474,29 +457,6 @@ public static class CaseEndpoints
 			httpContext.User,
 			cancellationToken
 		);
-		return ToHttpResult(result, engine);
-	}
-
-	internal static async Task<Results<Ok<CaseResponse>, NotFound, ProblemHttpResult>> Assign(
-		[FromRoute, Description("Case id.")] string id,
-		AssignCaseRequest body,
-		HttpContext httpContext,
-		[FromServices] ICaseService engine,
-		CancellationToken cancellationToken
-	)
-	{
-		var result = await engine.AssignAsync(
-			id,
-			body.AssigneeId,
-			body.AssigneeName,
-			body.ActorName,
-			httpContext.User,
-			cancellationToken
-		);
-		if (result.IsIdempotentReplay)
-		{
-			httpContext.Response.Headers[IdempotentReplayHeader] = "true";
-		}
 		return ToHttpResult(result, engine);
 	}
 
