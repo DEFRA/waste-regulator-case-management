@@ -23,6 +23,9 @@ namespace WasteRegulatorCaseManagement.Test.Cases;
 /// </summary>
 public class CaseBulkAssignEndpointsTests
 {
+	private static readonly string[] s_singleCaseId = ["id-1"];
+	private static readonly string[] s_caseIdsWithBlank = ["id-1", "  "];
+
 	private readonly MongoIntegrationFixture _fixture;
 
 	public CaseBulkAssignEndpointsTests(MongoIntegrationFixture fixture) => _fixture = fixture;
@@ -249,7 +252,7 @@ public class CaseBulkAssignEndpointsTests
 		]);
 	}
 
-	public static IEnumerable<TheoryDataRow<object>> InvalidPayloadCases()
+	public static IEnumerable<TheoryDataRow<string>> InvalidPayloadCases()
 	{
 		var tooManyIds = Enumerable.Range(0, CaseService.MaxBulkAssignCount + 1)
 			.Select(_ => Ulid.NewUlid().ToString())
@@ -260,27 +263,31 @@ public class CaseBulkAssignEndpointsTests
 
 		return
 		[
-			new(new { assigneeId = "alice-1" }) { TestDisplayName = "Missing caseIds" },
-			new(new { caseIds = Array.Empty<string>(), assigneeId = "alice-1" }) { TestDisplayName = "Empty caseIds" },
-			new(new { caseIds = tooManyIds, assigneeId = "alice-1" }) { TestDisplayName = "Over 100 caseIds" },
-			new(new { caseIds = new[] { "id-1", "  " }, assigneeId = "alice-1" }) { TestDisplayName = "Blank entry in caseIds" },
-			new(new { caseIds = new[] { overLengthCaseId }, assigneeId = "alice-1" }) { TestDisplayName = "CaseId over 128" },
-			new(new { caseIds = new[] { "id-1" }, assigneeId = "  " }) { TestDisplayName = "Blank assigneeId" },
-			new(new { caseIds = new[] { "id-1" }, assigneeId = overLengthAssigneeId }) { TestDisplayName = "AssigneeId over 128" },
-			new(new { caseIds = new[] { "id-1" }, assigneeId = "alice-1", actorName = overLengthName }) { TestDisplayName = "ActorName over 256" },
-			new(new { caseIds = new[] { "id-1" }, assigneeId = "alice-1", assigneeName = overLengthName }) { TestDisplayName = "AssigneeName over 256" },
+			new(JsonSerializer.Serialize(new { assigneeId = "alice-1" })) { TestDisplayName = "Missing caseIds" },
+			new(JsonSerializer.Serialize(new { caseIds = Array.Empty<string>(), assigneeId = "alice-1" })) { TestDisplayName = "Empty caseIds" },
+			new(JsonSerializer.Serialize(new { caseIds = tooManyIds, assigneeId = "alice-1" })) { TestDisplayName = "Over 100 caseIds" },
+			new(JsonSerializer.Serialize(new { caseIds = s_caseIdsWithBlank, assigneeId = "alice-1" })) { TestDisplayName = "Blank entry in caseIds" },
+			new(JsonSerializer.Serialize(new { caseIds = new[] { overLengthCaseId }, assigneeId = "alice-1" })) { TestDisplayName = "CaseId over 128" },
+			new(JsonSerializer.Serialize(new { caseIds = s_singleCaseId, assigneeId = "  " })) { TestDisplayName = "Blank assigneeId" },
+			new(JsonSerializer.Serialize(new { caseIds = s_singleCaseId, assigneeId = overLengthAssigneeId })) { TestDisplayName = "AssigneeId over 128" },
+			new(JsonSerializer.Serialize(new { caseIds = s_singleCaseId, assigneeId = "alice-1", actorName = overLengthName })) { TestDisplayName = "ActorName over 256" },
+			new(JsonSerializer.Serialize(new { caseIds = s_singleCaseId, assigneeId = "alice-1", assigneeName = overLengthName })) { TestDisplayName = "AssigneeName over 256" },
 		];
 	}
 
 	[Theory]
 	[MemberData(nameof(InvalidPayloadCases))]
-	public async Task Bulk_assign_returns_400_for_invalid_request_payload(object payload)
+	public async Task Bulk_assign_returns_400_for_invalid_request_payload(string payloadJson)
 	{
 		var ct = TestContext.Current.CancellationToken;
 		await using var factory = new BulkAssignFactory(_fixture, userId: "alice-1");
 		using var client = factory.CreateClient();
 
-		var response = await client.PostAsJsonAsync("/cases/assign", payload, ct);
+		var response = await client.PostAsync(
+			"/cases/assign",
+			new StringContent(payloadJson, Encoding.UTF8, "application/json"),
+			ct
+		);
 
 		using var scope = new AssertionScope();
 		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);

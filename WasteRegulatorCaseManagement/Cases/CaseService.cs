@@ -103,6 +103,7 @@ public sealed record CaseEngineProjection(
 public sealed class CaseService : ICaseService
 {
 	private const string SourceKey = "source";
+	private const string ActorNameLabel = "Actor name";
 	private readonly CaseRegistry _registry;
 	private readonly ICasePersistence _persistence;
 	private readonly ILogger<CaseService> _logger;
@@ -260,21 +261,13 @@ public sealed class CaseService : ICaseService
 		CancellationToken cancellationToken = default
 	)
 	{
-		if (RequireActorIdentity(user) is { } identityFailure)
+		var actorFailure = RequireActorIdentity(user)
+			?? RequireCallerNation(user)
+			?? NormaliseActorField(ref actorName, ActorNameLabel, MaxActorNameLength)
+			?? NormaliseActorField(ref actorEmail, "Actor email", MaxActorEmailLength);
+		if (actorFailure is not null)
 		{
-			return identityFailure;
-		}
-		if (RequireCallerNation(user) is { } nationFailure)
-		{
-			return nationFailure;
-		}
-		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
-		{
-			return nameFailure;
-		}
-		if (NormaliseActorField(ref actorEmail, "Actor email", MaxActorEmailLength) is { } emailFailure)
-		{
-			return emailFailure;
+			return actorFailure;
 		}
 
 		var (caseRecord, template, failure) = await LoadAsync(caseId, cancellationToken);
@@ -293,64 +286,9 @@ public sealed class CaseService : ICaseService
 		ArgumentNullException.ThrowIfNull(caseRecord);
 		ArgumentNullException.ThrowIfNull(template);
 
-		var actionTransitions = template
-			.Transitions.Where(t =>
-				string.Equals(t.ActionId, actionId, StringComparison.OrdinalIgnoreCase)
-			)
-			.ToList();
-		if (actionTransitions.Count == 0)
+		if (!TryResolveTransition(caseId, caseRecord, template, actionId, decision, out var transition, out var transitionFailure))
 		{
-			return CaseActionResult.Failure(
-				CaseActionFailureCode.UnknownAction,
-				$"Action '{actionId}' is not declared by case type '{caseRecord.CaseType}'."
-			);
-		}
-
-		// An action id can be declared on more than one from-state, so
-		// resolve to the transition whose FromStateId matches the case's
-		// current state — matching on action id alone would always pick
-		// the first declaration and wrongly reject the action from every other
-		// state it is valid in. Fall back to the first declaration only so the
-		// InvalidTransition message below still names a valid from-state.
-		var transition =
-			actionTransitions.FirstOrDefault(t =>
-				string.Equals(t.FromStateId, caseRecord.StateId, StringComparison.OrdinalIgnoreCase)
-			) ?? actionTransitions[0];
-
-		if (TerminalStates.Find(template, caseRecord.StateId) is { } currentTerminalState)
-		{
-			return CaseActionResult.Failure(
-				CaseActionFailureCode.TerminalState,
-				$"Case {caseId} is in terminal state '{currentTerminalState.Id}'; no actions are allowed."
-			);
-		}
-
-		if (
-			!string.Equals(
-				transition.FromStateId,
-				caseRecord.StateId,
-				StringComparison.OrdinalIgnoreCase
-			)
-		)
-		{
-			return CaseActionResult.Failure(
-				CaseActionFailureCode.InvalidTransition,
-				$"Action '{actionId}' moves cases from '{transition.FromStateId}', "
-					+ $"but {caseId} is in '{caseRecord.StateId}'."
-			);
-		}
-
-		var missingField = transition.RequiredDecisionFields?.FirstOrDefault(field =>
-			decision is null
-			|| !decision.TryGetValue(field, out var value)
-			|| string.IsNullOrWhiteSpace(value)
-		);
-		if (missingField is not null)
-		{
-			return CaseActionResult.Failure(
-				CaseActionFailureCode.MissingDecisionField,
-				$"Action '{transition.ActionId}' requires decision field '{missingField}'."
-			);
+			return transitionFailure;
 		}
 
 		var previousState = caseRecord.StateId;
@@ -406,6 +344,87 @@ public sealed class CaseService : ICaseService
 		);
 
 		return CaseActionResult.Success(caseRecord);
+	}
+
+	private static bool TryResolveTransition(
+		string caseId,
+		Case caseRecord,
+		ICaseTemplate template,
+		string actionId,
+		IReadOnlyDictionary<string, string>? decision,
+		[NotNullWhen(true)] out CaseTransition? transition,
+		[NotNullWhen(false)] out CaseActionResult? failure
+	)
+	{
+		transition = null;
+		failure = null;
+
+		var actionTransitions = template
+			.Transitions.Where(t =>
+				string.Equals(t.ActionId, actionId, StringComparison.OrdinalIgnoreCase)
+			)
+			.ToList();
+		if (actionTransitions.Count == 0)
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.UnknownAction,
+				$"Action '{actionId}' is not declared by case type '{caseRecord.CaseType}'."
+			);
+			return false;
+		}
+
+		// An action id can be declared on more than one from-state, so
+		// resolve to the transition whose FromStateId matches the case's
+		// current state — matching on action id alone would always pick
+		// the first declaration and wrongly reject the action from every other
+		// state it is valid in. Fall back to the first declaration only so the
+		// InvalidTransition message below still names a valid from-state.
+		var candidate =
+			actionTransitions.FirstOrDefault(t =>
+				string.Equals(t.FromStateId, caseRecord.StateId, StringComparison.OrdinalIgnoreCase)
+			) ?? actionTransitions[0];
+
+		if (TerminalStates.Find(template, caseRecord.StateId) is { } currentTerminalState)
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.TerminalState,
+				$"Case {caseId} is in terminal state '{currentTerminalState.Id}'; no actions are allowed."
+			);
+			return false;
+		}
+
+		if (
+			!string.Equals(
+				candidate.FromStateId,
+				caseRecord.StateId,
+				StringComparison.OrdinalIgnoreCase
+			)
+		)
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.InvalidTransition,
+				$"Action '{actionId}' moves cases from '{candidate.FromStateId}', "
+					+ $"but {caseId} is in '{caseRecord.StateId}'."
+			);
+			return false;
+		}
+
+		var missingField = candidate.RequiredDecisionFields?.FirstOrDefault(field =>
+			decision is null
+			|| !decision.TryGetValue(field, out var value)
+			|| string.IsNullOrWhiteSpace(value)
+		);
+		if (missingField is not null)
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.MissingDecisionField,
+				$"Action '{candidate.ActionId}' requires decision field '{missingField}'."
+			);
+			return false;
+		}
+
+		transition = candidate;
+		return true;
 	}
 
 	private static void ApplyTransition(
@@ -500,7 +519,7 @@ public sealed class CaseService : ICaseService
 
 		var actorFailure = RequireActorIdentity(user)
 			?? RequireCallerNation(user)
-			?? NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength)
+			?? NormaliseActorField(ref actorName, ActorNameLabel, MaxActorNameLength)
 			?? NormaliseActorField(ref assigneeName, "Assignee name", MaxActorNameLength);
 		if (actorFailure is { IsSuccess: false })
 		{
@@ -746,7 +765,7 @@ public sealed class CaseService : ICaseService
 		{
 			return nationFailure;
 		}
-		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
+		if (NormaliseActorField(ref actorName, ActorNameLabel, MaxActorNameLength) is { } nameFailure)
 		{
 			return nameFailure;
 		}
@@ -878,7 +897,7 @@ public sealed class CaseService : ICaseService
 		{
 			return nationFailure;
 		}
-		if (NormaliseActorField(ref actorName, "Actor name", MaxActorNameLength) is { } nameFailure)
+		if (NormaliseActorField(ref actorName, ActorNameLabel, MaxActorNameLength) is { } nameFailure)
 		{
 			return nameFailure;
 		}

@@ -40,8 +40,11 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 		);
 	}
 
-	public async ValueTask DisposeAsync() =>
+	public async ValueTask DisposeAsync()
+	{
 		await _clientFactory.GetClient().DropDatabaseAsync(_databaseName);
+		GC.SuppressFinalize(this);
+	}
 
 	[Theory]
 	[InlineData(1)]
