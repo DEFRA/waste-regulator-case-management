@@ -42,10 +42,10 @@ dotnet restore
 dotnet run --project WasteRegulatorCaseManagement --launch-profile WasteRegulatorCaseManagement
 ```
 
-The API listens on `http://localhost:8085`. Verify it is up:
+The API listens on `http://localhost:8075`. Verify it is up:
 
 ```bash
-curl http://localhost:8085/health
+curl http://localhost:8075/health
 ```
 
 If you do not have MongoDB installed locally, start just the database from
@@ -61,7 +61,7 @@ and can be overridden via the `Mongo__DatabaseUri` and `Mongo__DatabaseName`
 environment variables.
 
 Outside the Production environment (or with `Swagger__Enabled=true`) the
-Swagger UI explorer is available at <http://localhost:8085/swagger>.
+Swagger UI explorer is available at <http://localhost:8075/swagger>.
 
 The explorer has a dev-only **"Authenticate as:"** dropdown in the topbar
 (`stub-caseworker-1`, `stub-caseworker-2`, `stub-caseworker-3`). Pick a user
@@ -91,7 +91,7 @@ emulator with the analytics SNS topic created and publishing enabled:
 docker compose up --build -d
 ```
 
-Once the stack is healthy the API is reachable on <http://localhost:8085/swagger>.
+Once the stack is healthy the API is reachable on <http://localhost:8075/swagger>.
 Tear it down with:
 
 ```bash
@@ -148,7 +148,7 @@ headers without a key:
 
 ```bash
 curl -H 'x-cdp-client-id: frontend' -H 'x-cdp-user-id: stub-caseworker-1' \
-  -H 'x-cdp-user-nation: ENGLAND' http://localhost:8085/cases
+  -H 'x-cdp-user-nation: ENGLAND' http://localhost:8075/cases
 ```
 
 Requests without the header (or, outside Development, without a valid API
