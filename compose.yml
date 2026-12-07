@@ -49,7 +49,7 @@ services:
     build: ./
     container_name: case-management-backend
     ports:
-      - '8085:8085'
+      - '8075:8075'
     links:
       - 'floci:floci'
       - 'mongodb:mongodb'
@@ -62,7 +62,7 @@ services:
       - 'compose/aws.env'
     environment:
       ASPNETCORE_ENVIRONMENT: Development
-      ASPNETCORE_URLS: http://+:8085
+      ASPNETCORE_URLS: http://+:8075
       Mongo__DatabaseUri: mongodb://mongodb:27017/?replicaSet=rs0&directConnection=true
       Mongo__DatabaseName: waste-regulator-case-management
       AWS_ENDPOINT_URL: http://floci:4566

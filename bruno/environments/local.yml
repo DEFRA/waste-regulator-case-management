@@ -1,7 +1,7 @@
 name: local
 variables:
   - name: baseUrl
-    value: http://localhost:8085
+    value: http://localhost:8075
   - name: frontendClientId
     value: frontend
   - name: caseIntakeClientId
