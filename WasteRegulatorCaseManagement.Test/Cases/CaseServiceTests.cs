@@ -70,17 +70,19 @@ public class CaseServiceTests : IAsyncDisposable
 
 	private async Task<Case> SeedAsync(
 		string stateId = "submitted",
-		Action<Case>? configure = null
+		Action<Case>? configure = null,
+		string caseType = CaseType,
+		string? sourceSystemId = null
 	)
 	{
 		var caseRecord = new Case
 		{
-			SourceSystemId = Ulid.NewUlid().ToString(),
+			SourceSystemId = sourceSystemId ?? Ulid.NewUlid().ToString(),
 			CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
 			Nation = "ENGLAND",
 			OrgId = "test-org",
 			Id = Ulid.NewUlid().ToString(),
-			CaseType = CaseType,
+			CaseType = caseType,
 			StateId = stateId,
 			SubmittedAt = InitialNow,
 			LastModifiedAt = InitialNow,
@@ -1643,6 +1645,53 @@ public class CaseServiceTests : IAsyncDisposable
 		);
 	}
 
+	[Fact]
+	public async Task Submit_creates_a_case_when_the_source_system_id_exists_under_another_case_type()
+	{
+		var type = BuildType();
+		var existing = await SeedAsync(caseType: "other-type");
+
+		var result = await BuildService(type)
+			.SubmitAsync(
+				type,
+				NewIntake() with { SourceSystemId = existing.SourceSystemId },
+				"test-client",
+				AuditUser(),
+				cancellationToken: TestContext.Current.CancellationToken
+			);
+
+		result.Should().BeEquivalentTo(new { IsSuccess = true, IsIdempotentReplay = false });
+		var created = TestAsserts.NotNull(result.Case);
+		created.Should().BeEquivalentTo(new { CaseType, existing.SourceSystemId });
+		created.Id.Should().NotBe(existing.Id);
+	}
+
+	[Fact]
+	public async Task Submit_returns_the_case_of_the_same_case_type_when_a_concurrent_submit_wins_the_insert()
+	{
+		var type = BuildType();
+		var sourceSystemId = Ulid.NewUlid().ToString();
+		await SeedAsync(caseType: "other-type", sourceSystemId: sourceSystemId);
+		var winner = await SeedAsync(sourceSystemId: sourceSystemId);
+		var service = new CaseService(
+			new CaseRegistry([type]),
+			new FirstLookupMissesPersistence(_persistence),
+			NullLogger<CaseService>.Instance,
+			_time
+		);
+
+		var result = await service.SubmitAsync(
+			type,
+			NewIntake() with { SourceSystemId = sourceSystemId },
+			"test-client",
+			AuditUser(),
+			cancellationToken: TestContext.Current.CancellationToken
+		);
+
+		result.IsIdempotentReplay.Should().BeTrue();
+		TestAsserts.NotNull(result.Case).Id.Should().Be(winner.Id);
+	}
+
 	/// <summary>
 	/// Produces a service whose persistence wraps the real one so that a
 	/// competing writer bumps the on-disk version between the engine's
@@ -1686,9 +1735,10 @@ public class CaseServiceTests : IAsyncDisposable
 		) => inner.GetByIdAsync(id, cancellationToken);
 
 		public Task<Case?> FindBySourceSystemIdAsync(
+			string caseType,
 			string sourceSystemId,
 			CancellationToken cancellationToken = default
-		) => inner.FindBySourceSystemIdAsync(sourceSystemId, cancellationToken);
+		) => inner.FindBySourceSystemIdAsync(caseType, sourceSystemId, cancellationToken);
 
 		public Task<CasePage> QueryAsync(
 			CaseQuery query,
@@ -1704,5 +1754,47 @@ public class CaseServiceTests : IAsyncDisposable
 			onBeforeReplace();
 			return inner.ReplaceAsync(caseRecord, completionContent, cancellationToken);
 		}
+	}
+
+	/// <summary>
+	/// Misses the first source system id lookup, as if a concurrent submit
+	/// inserted its case just after it, so the insert hits the unique index.
+	/// </summary>
+	private sealed class FirstLookupMissesPersistence(ICasePersistence inner) : ICasePersistence
+	{
+		private bool _missed;
+
+		public Task CreateAsync(Case caseRecord, CancellationToken cancellationToken = default) =>
+			inner.CreateAsync(caseRecord, cancellationToken);
+
+		public Task<Case?> GetByIdAsync(
+			string id,
+			CancellationToken cancellationToken = default
+		) => inner.GetByIdAsync(id, cancellationToken);
+
+		public Task<Case?> FindBySourceSystemIdAsync(
+			string caseType,
+			string sourceSystemId,
+			CancellationToken cancellationToken = default
+		)
+		{
+			if (_missed)
+			{
+				return inner.FindBySourceSystemIdAsync(caseType, sourceSystemId, cancellationToken);
+			}
+			_missed = true;
+			return Task.FromResult<Case?>(null);
+		}
+
+		public Task<CasePage> QueryAsync(
+			CaseQuery query,
+			CancellationToken cancellationToken = default
+		) => inner.QueryAsync(query, cancellationToken);
+
+		public Task ReplaceAsync(
+			Case caseRecord,
+			CaseCompletionEnvelopeContent? completionContent = null,
+			CancellationToken cancellationToken = default
+		) => inner.ReplaceAsync(caseRecord, completionContent, cancellationToken);
 	}
 }

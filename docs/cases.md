@@ -37,7 +37,7 @@ are mounted by `MapCaseFrameworkEndpoints()`:
 
 | Method | Route | Description |
 | --- | --- | --- |
-| `POST` | `/cases` | Submit a new case. Body: `{ "caseType", "sourceSystemId", "completionEvent", "nation", "orgId", "producerType"?, "displayData"? }` — see below. The `caseType` must be a case type in `caseModuleConfig`; the server stamps the case with the type's `InitialState`, the caller's CDP client id and a server-side timestamp. Returns `201 Created` with `Location: /cases/{id}`; a `sourceSystemId` that already has a case returns that case with `200 OK` and `X-Idempotent-Replay: true`. |
+| `POST` | `/cases` | Submit a new case. Body: `{ "caseType", "sourceSystemId", "completionEvent", "nation", "orgId", "producerType"?, "displayData"? }` — see below. The `caseType` must be a case type in `caseModuleConfig`; the server stamps the case with the type's `InitialState`, the caller's CDP client id and a server-side timestamp. Returns `201 Created` with `Location: /cases/{id}`; a `sourceSystemId` that already has a case of that `caseType` returns that case with `200 OK` and `X-Idempotent-Replay: true`. |
 | `GET` | `/cases/{id}` | Fetch a single case by id, projected with the actions the engine will currently allow. |
 | `GET` | `/cases` | List persisted cases (with the same projection), newest first, with filter / search / pagination per RA-93. Query string parameters: `caseType` (repeatable), `stateId` (repeatable), `search` (matched against the start of the case id), `page` (1-based, default 1), `pageSize` (default 20, capped at 100). Returns a paged envelope: `{ items, totalCount, page, pageSize }`. |
 | `POST` | `/cases/{id}/actions/{actionId}` | Invoke a named action declared by the type's transitions, with an optional body `{ "decision": { field: string }, "actorName", "actorEmail" }` (see below). `409` if the case is in a terminal state; `400` for unknown actions, transitions whose from-state does not match, and a decision missing a field the transition requires. |
@@ -54,7 +54,7 @@ Only the Case Intake Processor may create cases: `POST /cases` requires the
 
 | Field | Required | Notes |
 | --- | --- | --- |
-| `sourceSystemId` | Yes | Immutable reference to the submission in the source system. Unique: one case per submission. |
+| `sourceSystemId` | Yes | Immutable reference to the submission in the source system. Unique per case type: one case of a type per submission. |
 | `completionEvent` | Yes | Immutable `{ "eventType": string, "payload": object }` template used to build the SNS completion message when the case first enters a terminal state. String values may use `{{actor.*}}`, `{{decision.*}}` and `{{state.*}}` placeholders (see below). |
 | `nation` | Yes | `ENGLAND`, `WALES`, `SCOTLAND` or `N_IRELAND`. |
 | `orgId` | Yes | The submitting organisation's id in the source system. |

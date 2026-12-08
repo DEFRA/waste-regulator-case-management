@@ -170,12 +170,12 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 					new BsonDocument { { "nation", 1 }, { "submittedAt", -1 } },
 					new BsonDocument { { "nation", 1 }, { "orgId", 1 }, { "submittedAt", -1 } },
 					new BsonDocument { { "nation", 1 }, { "isTerminal", 1 }, { "submittedAt", -1 } },
-					new BsonDocument { { "sourceSystemId", 1 } },
+					new BsonDocument { { "caseType", 1 }, { "sourceSystemId", 1 } },
 				],
 				options => options.ComparingByValue<BsonDocument>()
 			);
 		indexes
-			.Single(index => index["key"].AsBsonDocument == new BsonDocument("sourceSystemId", 1))["unique"]
+			.Single(index => index["name"].AsString == "caseType_1_sourceSystemId_1")["unique"]
 			.AsBoolean.Should()
 			.BeTrue();
 	}
@@ -204,6 +204,39 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 		finally
 		{
 			await factory.GetClient().DropDatabaseAsync(freshDb, TestContext.Current.CancellationToken);
+		}
+	}
+
+	[Fact]
+	public async Task Startup_drops_the_old_unique_source_system_id_index()
+	{
+		// Arrange
+		var cancellationToken = TestContext.Current.CancellationToken;
+		var freshDb = MongoIntegrationFixture.NewDatabaseName("cases_old_index");
+		var factory = new TestMongoDbClientFactory(_fixture.ConnectionString, freshDb);
+		var collection = factory.GetCollection<Case>("cases");
+		await collection.Indexes.CreateOneAsync(
+			new CreateIndexModel<Case>(
+				Builders<Case>.IndexKeys.Ascending(w => w.SourceSystemId),
+				new CreateIndexOptions { Unique = true }
+			),
+			cancellationToken: cancellationToken
+		);
+		try
+		{
+			// Act
+			_ = new CasePersistence(factory, NullLoggerFactory.Instance, new CaseRegistry([]), new AuditEventService(factory, TimeProvider.System));
+
+			// Assert
+			var names = (await (await collection.Indexes.ListAsync(cancellationToken)).ToListAsync(cancellationToken))
+				.Select(index => index["name"].AsString);
+			using var scope = new AssertionScope();
+			names.Should().NotContain("sourceSystemId_1");
+			names.Should().Contain("caseType_1_sourceSystemId_1");
+		}
+		finally
+		{
+			await factory.GetClient().DropDatabaseAsync(freshDb, cancellationToken);
 		}
 	}
 

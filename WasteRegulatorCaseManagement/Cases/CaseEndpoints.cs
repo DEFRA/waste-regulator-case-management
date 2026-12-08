@@ -57,8 +57,8 @@ public static class CaseEndpoints
 			.WithSummary("Create a case for a submission")
 			.WithDescription(
 				"Called by the Case Intake Processor only; any other caller gets 403. Creates a case of `caseType` "
-					+ "in the case type's initial state and returns it with 201. If a case already exists for "
-					+ "`sourceSystemId`, returns that case with 200 and `X-Idempotent-Replay: true`, so a resent "
+					+ "in the case type's initial state and returns it with 201. If a case of `caseType` already "
+					+ "exists for `sourceSystemId`, returns that case with 200 and `X-Idempotent-Replay: true`, so a resent "
 					+ "submission can be discarded. `initialState` and `createdAt` are for the bulk load of "
 					+ "existing submissions."
 			)
