@@ -62,6 +62,7 @@ public sealed class CasePersistence
 {
 	private const string AuditEntity = "case";
 	private const string OldSourceSystemIdIndex = "sourceSystemId_1";
+	private const int IndexNotFoundCode = 27;
 	private const string AuditSchemaVersion = "case.v1.0";
 
 	private readonly CaseRegistry _registry;
@@ -85,14 +86,25 @@ public sealed class CasePersistence
 	/// <summary>
 	/// Drops the unique index on the source system id alone, so a source
 	/// system id can have a case of each case type. Index setup only
-	/// creates indexes, so without this the index would stay.
+	/// creates indexes, so without this the index would stay. Another
+	/// instance starting at the same time may drop it first.
 	/// </summary>
 	private void DropOldSourceSystemIdIndex()
 	{
 		var exists = Collection.Indexes.List().ToList().Any(index => index["name"].AsString == OldSourceSystemIdIndex);
 		if (!exists) return;
-		Collection.Indexes.DropOne(OldSourceSystemIdIndex);
-		Logger.LogInformation("Dropped index sourceSystemId_1 from the cases collection");
+		try
+		{
+			Collection.Indexes.DropOne(OldSourceSystemIdIndex);
+		}
+		catch (MongoCommandException ex) when (ex.Code == IndexNotFoundCode)
+		{
+			return;
+		}
+		if (Logger.IsEnabled(LogLevel.Information))
+		{
+			Logger.LogInformation("Dropped index {IndexName} from the cases collection", OldSourceSystemIdIndex);
+		}
 	}
 
 	[ExcludeFromCodeCoverage]
