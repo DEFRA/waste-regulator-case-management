@@ -43,7 +43,7 @@ public static class SecureHealthEndpoints
 		TypedResults.Ok(
 			new SecureHealthResponse(
 				user.FindFirstValue("sub") ?? string.Empty,
-				options.Value.Audience ?? string.Empty
+				options.Value.Audience
 			)
 		);
 }

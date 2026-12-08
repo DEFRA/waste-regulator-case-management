@@ -42,7 +42,7 @@ public sealed class AwsWebIdentityEvents(
 		if (!settings.CurrentValue.IsConfigured)
 		{
 			logger.LogCritical(
-				"AWS WebIdentity authentication is not configured: set :Issuer and :Audience in {Section}. Rejecting request to {Path} with 503.",
+				"AWS WebIdentity authentication is not configured: set Issuer in {Section}. Rejecting request to {Path} with 503.",
 				AwsWebIdentityDefaults.SectionName,
 				context.Request.Path
 			);

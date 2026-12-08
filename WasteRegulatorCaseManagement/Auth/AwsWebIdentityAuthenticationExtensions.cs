@@ -24,7 +24,16 @@ public static class AwsWebIdentityAuthenticationExtensions
 			.AddOptions<AwsWebIdentityOptions>()
 			.Configure<IConfiguration>(
 				(options, config) => config.GetSection(AwsWebIdentityDefaults.SectionName).Bind(options)
-			);
+			)
+			// The binder copies an empty value (WebIdentityAuth__Audience=)
+			// over the default; treat it as not set.
+			.PostConfigure(options =>
+			{
+				if (string.IsNullOrWhiteSpace(options.Audience))
+				{
+					options.Audience = AwsWebIdentityDefaults.DefaultAudience;
+				}
+			});
 
 		services.AddSingleton<AwsWebIdentityEvents>();
 
@@ -56,6 +65,8 @@ public static class AwsWebIdentityAuthenticationExtensions
 			ValidAudience = webIdentity.Audience,
 			ValidateIssuer = true,
 			ValidateAudience = true,
+			// Otherwise the audience followed by "/" would also pass.
+			IgnoreTrailingSlashWhenValidatingAudience = false,
 			ValidateLifetime = true,
 			RequireExpirationTime = true,
 			RequireSignedTokens = true,

@@ -27,7 +27,8 @@ namespace WasteRegulatorCaseManagement.Test.Health;
 public class SecureHealthEndpointTests
 {
 	private const string Issuer = "https://test-account.tokens.sts.global.api.aws";
-	private const string Audience = "waste-regulator-case-management";
+	private const string Audience = "waste-packaging-regulators-fe";
+	private const string OtherAudience = "other-frontend";
 	private const string Subject = "arn:aws:iam::123456789012:role/cdp-caller";
 
 	private static readonly ECDsaSecurityKey s_ecKey = new(ECDsa.Create(ECCurve.NamedCurves.nistP384))
@@ -132,6 +133,8 @@ public class SecureHealthEndpointTests
 	public static TheoryData<string> InvalidTokens =>
 		[
 			"wrong-audience",
+			"audience-with-trailing-slash",
+			"audience-in-another-case",
 			"wrong-issuer",
 			"expired",
 			"not-yet-valid",
@@ -178,16 +181,56 @@ public class SecureHealthEndpointTests
 	}
 
 	[Theory]
-	[InlineData(null, Audience)]
-	[InlineData(Issuer, null)]
-	[InlineData("", "")]
-	public async Task Returns_503_when_issuer_or_audience_is_not_configured(
-		string? issuer,
-		string? audience
-	)
+	[InlineData(null)]
+	[InlineData("")]
+	[InlineData("   ")]
+	public async Task Audience_defaults_when_not_configured(string? configuredAudience)
 	{
 		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new SecureHealthFactory(issuer: issuer, audience: audience);
+		await using var factory = new SecureHealthFactory(audience: configuredAudience);
+		using var client = factory.CreateClient();
+		client.DefaultRequestHeaders.Authorization = Bearer(CreateToken(s_ecKey, "ES384"));
+
+		var response = await client.GetAsync(SecureHealthEndpoints.Path, ct);
+		var body = await response.Content.ReadFromJsonAsync<SecureHealthResponse>(ct);
+
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.OK);
+		body.Should().BeEquivalentTo(new SecureHealthResponse(Subject, Audience));
+	}
+
+	[Fact]
+	public async Task Configured_audience_replaces_the_default()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		await using var factory = new SecureHealthFactory(audience: OtherAudience);
+		using var client = factory.CreateClient();
+
+		client.DefaultRequestHeaders.Authorization = Bearer(
+			CreateToken(s_ecKey, "ES384", audience: OtherAudience)
+		);
+		var configuredResponse = await client.GetAsync(SecureHealthEndpoints.Path, ct);
+		var configuredBody = await configuredResponse.Content.ReadFromJsonAsync<SecureHealthResponse>(
+			ct
+		);
+
+		client.DefaultRequestHeaders.Authorization = Bearer(CreateToken(s_ecKey, "ES384"));
+		var defaultResponse = await client.GetAsync(SecureHealthEndpoints.Path, ct);
+
+		using var scope = new AssertionScope();
+		configuredResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+		configuredBody.Should().BeEquivalentTo(new SecureHealthResponse(Subject, OtherAudience));
+		defaultResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData("")]
+	[InlineData("   ")]
+	public async Task Returns_503_when_issuer_is_not_configured(string? issuer)
+	{
+		var ct = TestContext.Current.CancellationToken;
+		await using var factory = new SecureHealthFactory(issuer: issuer);
 		using var client = factory.CreateClient();
 		client.DefaultRequestHeaders.Authorization = Bearer(CreateToken(s_ecKey, "ES384"));
 
@@ -200,7 +243,7 @@ public class SecureHealthEndpointTests
 	public async Task Returns_401_without_a_token_even_when_not_configured()
 	{
 		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new SecureHealthFactory(issuer: null, audience: null);
+		await using var factory = new SecureHealthFactory(issuer: null);
 		using var client = factory.CreateClient();
 
 		var response = await client.GetAsync(SecureHealthEndpoints.Path, ct);
@@ -229,10 +272,15 @@ public class SecureHealthEndpointTests
 		// AWSSDK.SecurityToken's GetWebIdentityToken using the ambient AWS
 		// credentials, and checks it against the real issuer's signing keys.
 		var issuer = Environment.GetEnvironmentVariable("WEB_IDENTITY_LIVE_TEST_ISSUER");
-		var audience = Environment.GetEnvironmentVariable("WEB_IDENTITY_LIVE_TEST_AUDIENCE");
+		var configuredAudience = Environment.GetEnvironmentVariable(
+			"WEB_IDENTITY_LIVE_TEST_AUDIENCE"
+		);
+		var audience = string.IsNullOrWhiteSpace(configuredAudience)
+			? AwsWebIdentityDefaults.DefaultAudience
+			: configuredAudience;
 		Assert.SkipWhen(
-			string.IsNullOrWhiteSpace(issuer) || string.IsNullOrWhiteSpace(audience),
-			"Set WEB_IDENTITY_LIVE_TEST_ISSUER and WEB_IDENTITY_LIVE_TEST_AUDIENCE, with AWS credentials, to run."
+			string.IsNullOrWhiteSpace(issuer),
+			"Set WEB_IDENTITY_LIVE_TEST_ISSUER, with AWS credentials, to run. WEB_IDENTITY_LIVE_TEST_AUDIENCE is optional."
 		);
 
 		var ct = TestContext.Current.CancellationToken;
@@ -240,7 +288,7 @@ public class SecureHealthEndpointTests
 		var token = await sts.GetWebIdentityTokenAsync(
 			new Amazon.SecurityToken.Model.GetWebIdentityTokenRequest
 			{
-				Audience = [audience!],
+				Audience = [audience],
 				SigningAlgorithm = "ES384",
 				DurationSeconds = 60,
 			},
@@ -293,6 +341,12 @@ public class SecureHealthEndpointTests
 		return kind switch
 		{
 			"wrong-audience" => CreateToken(s_ecKey, "ES384", audience: "another-service"),
+			"audience-with-trailing-slash" => CreateToken(s_ecKey, "ES384", audience: Audience + "/"),
+			"audience-in-another-case" => CreateToken(
+				s_ecKey,
+				"ES384",
+				audience: Audience.ToUpperInvariant()
+			),
 			"wrong-issuer" => CreateToken(
 				s_ecKey,
 				"ES384",
@@ -372,7 +426,7 @@ public class SecureHealthEndpointTests
 
 	private sealed class SecureHealthFactory(
 		string? issuer = Issuer,
-		string? audience = Audience,
+		string? audience = null,
 		IConfigurationManager<OpenIdConnectConfiguration>? configurationManager = null,
 		bool useRealSigningKeys = false
 	) : WebApplicationFactory<Program>

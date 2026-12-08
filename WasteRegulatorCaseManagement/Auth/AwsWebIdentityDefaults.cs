@@ -13,6 +13,12 @@ public static class AwsWebIdentityDefaults
 	public const string SectionName = "WebIdentityAuth";
 
 	/// <summary>
+	/// Audience accepted when <c>WebIdentityAuth:Audience</c> is missing or
+	/// blank. Whichever value applies is the only one accepted.
+	/// </summary>
+	public const string DefaultAudience = "waste-packaging-regulators-fe";
+
+	/// <summary>
 	/// Signing algorithms STS offers for <c>GetWebIdentityToken</c>. Any
 	/// other <c>alg</c>, including <c>none</c> and HMAC, is rejected.
 	/// </summary>
