@@ -62,7 +62,6 @@ public sealed class CasePersistence
 {
 	private const string AuditEntity = "case";
 	private const string OldSourceSystemIdIndex = "sourceSystemId_1";
-	private const int IndexNotFoundCode = 27;
 	private const string AuditSchemaVersion = "case.v1.0";
 
 	private readonly CaseRegistry _registry;
@@ -90,15 +89,10 @@ public sealed class CasePersistence
 	/// </summary>
 	private void DropOldSourceSystemIdIndex()
 	{
-		try
-		{
-			Collection.Indexes.DropOne(OldSourceSystemIdIndex);
-			Logger.LogInformation("Dropped index sourceSystemId_1 from the cases collection");
-		}
-		catch (MongoCommandException ex) when (ex.Code == IndexNotFoundCode)
-		{
-			// Already dropped, by this or another instance.
-		}
+		var exists = Collection.Indexes.List().ToList().Any(index => index["name"].AsString == OldSourceSystemIdIndex);
+		if (!exists) return;
+		Collection.Indexes.DropOne(OldSourceSystemIdIndex);
+		Logger.LogInformation("Dropped index sourceSystemId_1 from the cases collection");
 	}
 
 	[ExcludeFromCodeCoverage]
