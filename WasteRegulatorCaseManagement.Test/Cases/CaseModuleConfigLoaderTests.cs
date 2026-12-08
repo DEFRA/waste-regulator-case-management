@@ -47,13 +47,10 @@ public sealed class CaseModuleConfigLoaderTests : IAsyncDisposable
 	[Fact]
 	public async Task Start_loads_the_embedded_CSoC_cancelled_after_acceptance_configuration()
 	{
-		// Arrange
 		var cancellationToken = TestContext.Current.CancellationToken;
 
-		// Act
 		await _loader.StartAsync(cancellationToken);
 
-		// Assert
 		var loaded = TestAsserts.NotNull(_registry.Find("CSoCCancelledAfterAcceptance"));
 		loaded.Should().BeEquivalentTo(
 			new

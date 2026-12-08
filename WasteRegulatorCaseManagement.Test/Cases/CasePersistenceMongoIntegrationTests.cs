@@ -210,7 +210,6 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 	[Fact]
 	public async Task Startup_drops_the_old_unique_source_system_id_index()
 	{
-		// Arrange
 		var cancellationToken = TestContext.Current.CancellationToken;
 		var freshDb = MongoIntegrationFixture.NewDatabaseName("cases_old_index");
 		var factory = new TestMongoDbClientFactory(_fixture.ConnectionString, freshDb);
@@ -224,10 +223,8 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 		);
 		try
 		{
-			// Act
 			_ = new CasePersistence(factory, NullLoggerFactory.Instance, new CaseRegistry([]), new AuditEventService(factory, TimeProvider.System));
 
-			// Assert
 			var names = (await (await collection.Indexes.ListAsync(cancellationToken)).ToListAsync(cancellationToken))
 				.Select(index => index["name"].AsString);
 			using var scope = new AssertionScope();
