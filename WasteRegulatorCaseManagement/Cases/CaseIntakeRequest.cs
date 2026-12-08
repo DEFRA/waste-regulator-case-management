@@ -13,7 +13,7 @@ internal sealed record CaseIntakeRequest(
 	[property: Description("Case type to create, such as `CSoC`.")]
 	string CaseType,
 
-	[property: Description("The submission's id in the source system. One case is created per submission.")]
+	[property: Description("The submission's id in the source system. One case of each case type is created per submission.")]
 	string SourceSystemId,
 
 	[property: Description("Template for the completion event published when the case concludes.")]

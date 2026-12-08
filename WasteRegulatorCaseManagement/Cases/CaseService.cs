@@ -24,7 +24,7 @@ public interface ICaseService
 	/// audit entry and the document body are written in the same
 	/// <see cref="ICasePersistence.CreateAsync"/> call, attributed to the
 	/// calling service as <c>service:&lt;client id&gt;</c>. A <see cref="CaseIntake.SourceSystemId"/> that
-	/// already has a case returns that case as an idempotent replay rather
+	/// already has a case of the same type returns that case as an idempotent replay rather
 	/// than creating a second one, so a source system can safely resend.
 	/// </summary>
 	Task<CaseActionResult> SubmitAsync(
