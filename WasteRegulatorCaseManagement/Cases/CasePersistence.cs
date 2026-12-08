@@ -90,16 +90,14 @@ public sealed class CasePersistence
 	/// </summary>
 	private void DropOldSourceSystemIdIndex()
 	{
-		var exists = Collection.Indexes.List().ToList().Any(index => index["name"].AsString == OldSourceSystemIdIndex);
-		if (!exists) return;
 		try
 		{
 			Collection.Indexes.DropOne(OldSourceSystemIdIndex);
-			Logger.LogInformation("Dropped index {IndexName} from the cases collection", OldSourceSystemIdIndex);
+			Logger.LogInformation("Dropped index sourceSystemId_1 from the cases collection");
 		}
 		catch (MongoCommandException ex) when (ex.Code == IndexNotFoundCode)
 		{
-			// Another instance dropped it first.
+			// Already dropped, by this or another instance.
 		}
 	}
 
