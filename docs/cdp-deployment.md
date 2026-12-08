@@ -116,8 +116,14 @@ flows so they appear under the service's owning team:
 
 - ECR repository (named after the service).
 - MongoDB database (`waste-regulator-case-management`).
-- SNS topic for analytics events, with publish permission for the service's
-  role.
+- SNS topic `waste_regulator_case_management_analytics_events` for analytics
+  events, with publish permission for the service's role.
+- SQS queue `waste_regulator_case_management_analytics_events_queue`
+  subscribed to the analytics topic (consumed by the Analytics and Insights
+  platform).
+- SNS topic `waste_regulator_case_management_completion_events` for case
+  completion envelopes (`csoc.case.concluded`), with publish permission for
+  the service's role.
 - CloudWatch log group + dashboard (created automatically once the service
   publishes ECS metrics).
 

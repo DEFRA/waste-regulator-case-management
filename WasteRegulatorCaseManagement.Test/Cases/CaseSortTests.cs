@@ -81,6 +81,27 @@ public class CaseSortTests
 	}
 
 	[Fact]
+	public void StatusRank_takes_shared_states_from_case_types_in_case_type_order()
+	{
+		var cancelled = new CaseState("cancelled", "Cancelled", IsTerminal: true);
+		var registry = Registry(
+			TestCaseType.Create("t2", "T2", initialState: cancelled, states: new[] { cancelled }),
+			TestCaseType.Create("t1", "T1", states: new[]
+			{
+				new CaseState("submitted", "Submitted"),
+				new CaseState("accepted", "Accepted", IsTerminal: true),
+				cancelled
+			}));
+
+		var rank = CaseSort.StatusRank(registry);
+
+		using var scope = new AssertionScope();
+		rank["submitted"].Should().Be(0);
+		rank["accepted"].Should().Be(1);
+		rank["cancelled"].Should().Be(2);
+	}
+
+	[Fact]
 	public void StatusRank_throws_on_null_registry()
 	{
 		var act = () => CaseSort.StatusRank(null!);

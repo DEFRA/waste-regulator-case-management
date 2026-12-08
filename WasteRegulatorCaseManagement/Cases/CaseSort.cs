@@ -36,7 +36,8 @@ internal static class CaseSort
 	/// declared in on their <see cref="CaseModuleConfig"/>: data-driven from the
 	/// registry rather than hardcoded, so a case type's declared state order IS
 	/// its sort order.
-	/// First declaration wins when types share an id.
+	/// First declaration wins when types share an id, with types taken in
+	/// case type order so the ranks do not depend on the order they loaded in.
 	/// </summary>
 	internal static IReadOnlyDictionary<string, int> StatusRank(CaseRegistry registry)
 	{
@@ -44,7 +45,7 @@ internal static class CaseSort
 
 		var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 		var next = 0;
-		foreach (var type in registry.Types)
+		foreach (var type in registry.Types.OrderBy(type => type.CaseType, StringComparer.Ordinal))
 		{
 			foreach (var state in type.States)
 			{
