@@ -94,7 +94,8 @@ public sealed class Case
 
 	/// <summary>
 	/// Immutable reference to the submission in the source system. A source
-	/// system creates at most one case per reference, so it is unique.
+	/// system creates at most one case of each case type per reference, so it
+	/// is unique per case type.
 	/// </summary>
 	public required string SourceSystemId { get; init; }
 

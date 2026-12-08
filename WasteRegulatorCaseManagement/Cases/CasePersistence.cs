@@ -21,6 +21,7 @@ public interface ICasePersistence
 	Task<Case?> GetByIdAsync(string id, CancellationToken cancellationToken = default);
 
 	Task<Case?> FindBySourceSystemIdAsync(
+		string caseType,
 		string sourceSystemId,
 		CancellationToken cancellationToken = default
 	);
@@ -60,6 +61,8 @@ public sealed class CasePersistence
 		ICasePersistence
 {
 	private const string AuditEntity = "case";
+	private const string OldSourceSystemIdIndex = "sourceSystemId_1";
+	private const int IndexNotFoundCode = 27;
 	private const string AuditSchemaVersion = "case.v1.0";
 
 	private readonly CaseRegistry _registry;
@@ -77,6 +80,31 @@ public sealed class CasePersistence
 		_registry = registry;
 		_auditEvents = auditEvents;
 		_transactions = new MongoTransactions(Client, Logger);
+		DropOldSourceSystemIdIndex();
+	}
+
+	/// <summary>
+	/// Drops the unique index on the source system id alone, so a source
+	/// system id can have a case of each case type. Index setup only
+	/// creates indexes, so without this the index would stay. Another
+	/// instance starting at the same time may drop it first.
+	/// </summary>
+	private void DropOldSourceSystemIdIndex()
+	{
+		var exists = Collection.Indexes.List().ToList().Any(index => index["name"].AsString == OldSourceSystemIdIndex);
+		if (!exists) return;
+		try
+		{
+			Collection.Indexes.DropOne(OldSourceSystemIdIndex);
+		}
+		catch (MongoCommandException ex) when (ex.Code == IndexNotFoundCode)
+		{
+			return;
+		}
+		if (Logger.IsEnabled(LogLevel.Information))
+		{
+			Logger.LogInformation("Dropped index {IndexName} from the cases collection", OldSourceSystemIdIndex);
+		}
 	}
 
 	[ExcludeFromCodeCoverage]
@@ -117,12 +145,13 @@ public sealed class CasePersistence
 	}
 
 	public async Task<Case?> FindBySourceSystemIdAsync(
+		string caseType,
 		string sourceSystemId,
 		CancellationToken cancellationToken = default
 	)
 	{
 		return await Collection
-			.Find(w => w.SourceSystemId == sourceSystemId)
+			.Find(w => w.CaseType == caseType && w.SourceSystemId == sourceSystemId)
 			.FirstOrDefaultAsync(cancellationToken);
 	}
 
@@ -415,10 +444,11 @@ public sealed class CasePersistence
 				builder.Descending(w => w.SubmittedAt)
 			)
 		);
-		// One case per source system submission: backs the idempotent intake
-		// lookup and arbitrates concurrent submits of the same reference.
-		var sourceSystemId = new CreateIndexModel<Case>(
-			builder.Ascending(w => w.SourceSystemId),
+		// One case per case type and source system submission: backs the
+		// idempotent intake lookup and arbitrates concurrent submits of the
+		// same reference. The same reference may have a case of another type.
+		var typeAndSourceSystemId = new CreateIndexModel<Case>(
+			builder.Combine(builder.Ascending(w => w.CaseType), builder.Ascending(w => w.SourceSystemId)),
 			new CreateIndexOptions { Unique = true }
 		);
 		return
@@ -430,7 +460,7 @@ public sealed class CasePersistence
 			nationAndSubmitted,
 			nationOrgAndSubmitted,
 			nationTerminalAndSubmitted,
-			sourceSystemId,
+			typeAndSourceSystemId,
 		];
 	}
 }

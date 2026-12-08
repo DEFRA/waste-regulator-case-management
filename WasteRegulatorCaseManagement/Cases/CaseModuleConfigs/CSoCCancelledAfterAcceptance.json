@@ -1,0 +1,10 @@
+{
+  "caseType": "CSoCCancelledAfterAcceptance",
+  "displayName": "CSoC cancelled after acceptance",
+  "templateVersion": "v1",
+  "initialStateId": "CANCELLED",
+  "states": [
+    { "id": "CANCELLED", "displayName": "Cancelled", "isTerminal": true }
+  ],
+  "transitions": []
+}

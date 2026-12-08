@@ -24,7 +24,7 @@ public interface ICaseService
 	/// audit entry and the document body are written in the same
 	/// <see cref="ICasePersistence.CreateAsync"/> call, attributed to the
 	/// calling service as <c>service:&lt;client id&gt;</c>. A <see cref="CaseIntake.SourceSystemId"/> that
-	/// already has a case returns that case as an idempotent replay rather
+	/// already has a case of the same type returns that case as an idempotent replay rather
 	/// than creating a second one, so a source system can safely resend.
 	/// </summary>
 	Task<CaseActionResult> SubmitAsync(
@@ -135,6 +135,7 @@ public sealed class CaseService : ICaseService
 		ArgumentNullException.ThrowIfNull(intake);
 
 		var existing = await _persistence.FindBySourceSystemIdAsync(
+			type.CaseType,
 			intake.SourceSystemId,
 			cancellationToken
 		);
@@ -203,22 +204,24 @@ public sealed class CaseService : ICaseService
 		{
 			await _persistence.CreateAsync(caseRecord, cancellationToken);
 		}
-		// A concurrent submit of the same source system id won the insert
+		// A concurrent submit of the same case type and source system id won the insert
 		// between the lookup above and this write: hand back its case.
 		catch (MongoWriteException ex)
 			when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
 		{
 			var winner =
 				await _persistence.FindBySourceSystemIdAsync(
+					type.CaseType,
 					intake.SourceSystemId,
 					cancellationToken
 				) ?? throw new InvalidOperationException(
-					$"Duplicate key creating case {caseRecord.Id}, but no case has source system id '{intake.SourceSystemId}'.",
+					$"Duplicate key creating case {caseRecord.Id}, but no {type.CaseType} case has source system id '{intake.SourceSystemId}'.",
 					ex
 				);
 			_logger.LogInformation(
 				ex,
-				"Case for source system id {SourceSystemId} was created concurrently; returning {CaseId}",
+				"Case of type {CaseType} for source system id {SourceSystemId} was created concurrently; returning {CaseId}",
+				type.CaseType,
 				intake.SourceSystemId,
 				winner.Id
 			);

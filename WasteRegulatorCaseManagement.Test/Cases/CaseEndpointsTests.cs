@@ -2608,9 +2608,10 @@ public class CaseEndpointsTests
 		) => Inner.GetByIdAsync(id, cancellationToken);
 
 		public Task<Case?> FindBySourceSystemIdAsync(
+			string caseType,
 			string sourceSystemId,
 			CancellationToken cancellationToken = default
-		) => Inner.FindBySourceSystemIdAsync(sourceSystemId, cancellationToken);
+		) => Inner.FindBySourceSystemIdAsync(caseType, sourceSystemId, cancellationToken);
 
 		public Task<CasePage> QueryAsync(
 			CaseQuery query,

@@ -76,9 +76,10 @@ public class ProblemDetailsExceptionHandlerTests
 					.Returns(call =>
 						real.GetByIdAsync(call.ArgAt<string>(0), call.ArgAt<CancellationToken>(1)));
 				persistence
-					.FindBySourceSystemIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+					.FindBySourceSystemIdAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 					.Returns(call =>
-						real.FindBySourceSystemIdAsync(call.ArgAt<string>(0), call.ArgAt<CancellationToken>(1)));
+						real.FindBySourceSystemIdAsync(
+							call.ArgAt<string>(0), call.ArgAt<string>(1), call.ArgAt<CancellationToken>(2)));
 				persistence
 					.CreateAsync(Arg.Any<Case>(), Arg.Any<CancellationToken>())
 					.Returns(call => real.CreateAsync(call.ArgAt<Case>(0), call.ArgAt<CancellationToken>(1)));
