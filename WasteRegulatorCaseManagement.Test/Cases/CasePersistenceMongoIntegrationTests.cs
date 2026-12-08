@@ -3,10 +3,12 @@ using WasteRegulatorCaseManagement.Test.TestSupport;
 using WasteRegulatorCaseManagement.Utils.Mongo;
 using WasteRegulatorCaseManagement.Cases;
 using AwesomeAssertions.Execution;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using NSubstitute;
 using NUlid;
 
 namespace WasteRegulatorCaseManagement.Test.Cases;
@@ -223,13 +225,19 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 		);
 		try
 		{
-			_ = new CasePersistence(factory, NullLoggerFactory.Instance, new CaseRegistry([]), new AuditEventService(factory, TimeProvider.System));
+			var logger = new ListLogger<CasePersistence>();
+			var loggerFactory = Substitute.For<ILoggerFactory>();
+			loggerFactory.CreateLogger(Arg.Any<string>()).Returns(logger);
+
+			_ = new CasePersistence(factory, loggerFactory, new CaseRegistry([]), new AuditEventService(factory, TimeProvider.System));
 
 			var names = (await (await collection.Indexes.ListAsync(cancellationToken)).ToListAsync(cancellationToken))
 				.Select(index => index["name"].AsString);
 			using var scope = new AssertionScope();
 			names.Should().NotContain("sourceSystemId_1");
 			names.Should().Contain("caseType_1_sourceSystemId_1");
+			logger.Records.Should().ContainSingle(record => record.Message == "Dropped index sourceSystemId_1 from the cases collection")
+				.Which.Properties["IndexName"].Should().Be("sourceSystemId_1");
 		}
 		finally
 		{
