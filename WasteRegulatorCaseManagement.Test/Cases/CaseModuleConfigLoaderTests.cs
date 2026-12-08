@@ -45,6 +45,28 @@ public sealed class CaseModuleConfigLoaderTests : IAsyncDisposable
 	}
 
 	[Fact]
+	public async Task Start_loads_the_embedded_CSoC_cancelled_after_acceptance_configuration()
+	{
+		// Arrange
+		var cancellationToken = TestContext.Current.CancellationToken;
+
+		// Act
+		await _loader.StartAsync(cancellationToken);
+
+		// Assert
+		var loaded = TestAsserts.NotNull(_registry.Find("CSoCCancelledAfterAcceptance"));
+		loaded.Should().BeEquivalentTo(
+			new
+			{
+				DisplayName = "CSoC cancelled after acceptance",
+				InitialStateId = "CANCELLED",
+				States = new[] { new { Id = "CANCELLED", DisplayName = "Cancelled", IsTerminal = true } },
+				Transitions = Array.Empty<object>(),
+			}
+		);
+	}
+
+	[Fact]
 	public async Task Start_loads_a_case_type_that_exists_only_in_the_database()
 	{
 		// Arrange
