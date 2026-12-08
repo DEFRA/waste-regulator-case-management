@@ -84,9 +84,9 @@ public sealed class CasePersistence
 	}
 
 	/// <summary>
-	/// A case used to be unique on its source system id alone. Index
-	/// setup only creates indexes, so the old unique index is dropped
-	/// here, after its case type and source system id replacement exists.
+	/// Drops the unique index on the source system id alone, so a source
+	/// system id can have a case of each case type. Index setup only
+	/// creates indexes, so without this the index would stay.
 	/// </summary>
 	private void DropOldSourceSystemIdIndex()
 	{
