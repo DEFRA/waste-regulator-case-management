@@ -275,6 +275,13 @@ POST /cases/assign
 POST /cases/{id}/unassign
   Body: (optional) { "actorName": "<display name>" }
   Authorization: a caseworker in the case's nation.
+
+POST /cases/unassign
+  Body: {
+    "caseIds": ["<caseId>"],
+    "actorName": "<display name>"
+  }
+  Authorization: a caseworker in the cases' nation.
 ```
 
 `POST /cases/assign` validates the whole payload fail-fast before any case is modified:
@@ -291,6 +298,17 @@ It returns `200 OK` with `{ "assigned": [CaseListItemResponse], "failed": [{ "ca
 - `concurrency_conflict` — a concurrent update conflicted with the assignment.
 
 `POST /cases/{id}/assign` and `POST /cases/{id}/unassign` are idempotent: assigning an item to its current assignee or unassigning an already-unassigned item returns the existing state with no audit churn. `POST /cases/assign` is also idempotent for already-assigned cases when `onlyIfUnassigned` is `false`, whereas `onlyIfUnassigned: true` leaves already-assigned cases unchanged and reports them in `failed` with reason `already_assigned`.
+
+`POST /cases/unassign` validates the whole payload fail-fast before any case is modified:
+
+- `caseIds` is required and must contain `1` to `CaseService.MaxBulkUnassignCount` (100) non-blank ids (trimmed and deduplicated in order), each at most `CaseService.MaxCaseIdLength` (128) characters after trimming.
+- `actorName` is optional, trimmed (blank treated as absent), and at most `CaseService.MaxActorNameLength` (256) characters.
+
+It returns `200 OK` with `{ "unassigned": [CaseListItemResponse], "failed": [{ "caseId", "reason", "message" }] }`. Each eligible assigned case is written in its own transaction, so partial success is returned when some cases fail. Already-unassigned cases are idempotent no-ops: no database or timeline entry is written and the case is returned in `unassigned`. `failed[].reason` is one of:
+
+- `not_found` — the case does not exist or belongs to another nation.
+- `terminal_state` — the case has concluded (or its template is unavailable).
+- `concurrency_conflict` — a concurrent update conflicted with the unassignment.
 
 ## Notes (RA-96)
 
@@ -346,7 +364,7 @@ processor publishes only those events (filtered by the presence of
 ### Mechanism
 
 Every state-changing engine call (`SubmitAsync`,
-`ApplyActionAsync`, `AssignAsync`, `AssignManyAsync`, `UnassignAsync`, `AddNoteAsync`)
+`ApplyActionAsync`, `AssignAsync`, `AssignManyAsync`, `UnassignAsync`, `UnassignManyAsync`, `AddNoteAsync`)
 automatically appends a `CaseTimelineEntry` to `Case.Timeline` on
 success. The framework owns this, so every case type has an identical audit
 trail. The submission entry

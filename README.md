@@ -124,6 +124,7 @@ You will need to add the relevant secrets to be able to use it against cdp-dev.
 | POST   | `/cases/{id}/assign`             | Caseworker                | Assign a case to a caseworker          |
 | POST   | `/cases/assign`                  | Caseworker                | Assign multiple cases to a caseworker  |
 | POST   | `/cases/{id}/unassign`           | Caseworker                | Unassign a case                        |
+| POST   | `/cases/unassign`                | Caseworker                | Unassign multiple cases                |
 | POST   | `/cases/{id}/notes`              | Caseworker                | Add a note to a case                   |
 
 The request and response shapes are in [docs/cases.md](docs/cases.md) and the

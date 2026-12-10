@@ -69,6 +69,13 @@ internal sealed class CaseOpenApiExampleTransformer : IOpenApiDocumentTransforme
 				}
 				"""),
 
+			["UnassignCases"] = JsonNode.Parse("""
+				{
+					"caseIds": ["01JDF8Q4R7S2T3V4W5X6Y7Z8A9", "01JDF8Q4R7S2T3V4W5X6Y7Z8B0"],
+					"actorName": "Jane Smith"
+				}
+				"""),
+
 			["AddCaseNote"] = JsonNode.Parse(
 				"""{ "text": "Organisation details verified against Companies House. All directors confirmed active.", "actorName": "Jane Smith" }"""),
 		};

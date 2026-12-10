@@ -1,7 +1,6 @@
 using System.Security.Claims;
 using AwesomeAssertions.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Time.Testing;
 using MongoDB.Driver;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -15,34 +14,9 @@ namespace WasteRegulatorCaseManagement.Test.Cases;
 /// <summary>
 /// Unit and MongoDB-backed tests for <see cref="CaseService.AssignAsync"/>.
 /// </summary>
-public class CaseSingleAssignServiceTests : IAsyncDisposable
+public class CaseSingleAssignServiceTests(MongoIntegrationFixture fixture)
+	: CaseAssignServiceTestBase(fixture, "singlesvc")
 {
-	private const string CaseType = "test-type";
-	private static readonly DateTime s_initialNow = new(2026, 4, 27, 10, 0, 0, DateTimeKind.Utc);
-	private static readonly DateTime s_tickedNow = s_initialNow.AddMinutes(5);
-
-	private readonly TestMongoDbClientFactory _clientFactory;
-	private readonly string _databaseName;
-	private readonly CasePersistence _persistence;
-	private readonly FakeTimeProvider _time = new(new DateTimeOffset(s_tickedNow));
-
-	public CaseSingleAssignServiceTests(MongoIntegrationFixture fixture)
-	{
-		_databaseName = MongoIntegrationFixture.NewDatabaseName("singlesvc");
-		_clientFactory = new TestMongoDbClientFactory(fixture.ConnectionString, _databaseName);
-		_persistence = new CasePersistence(
-			_clientFactory,
-			NullLoggerFactory.Instance,
-			new CaseRegistry([]),
-			new AuditEventService(_clientFactory, _time)
-		);
-	}
-
-	public async ValueTask DisposeAsync()
-	{
-		await _clientFactory.GetClient().DropDatabaseAsync(_databaseName);
-		GC.SuppressFinalize(this);
-	}
 
 	[Fact]
 	public async Task Assigns_an_unassigned_case_and_records_timeline_and_audit_event()
@@ -68,9 +42,9 @@ public class CaseSingleAssignServiceTests : IAsyncDisposable
 		{
 			AssignedToId = "alice-1",
 			AssignedToName = "Alice Example",
-			AssignedAt = s_tickedNow,
+			AssignedAt = TickedNow,
 			AssignedBy = "alice-1",
-			LastModifiedAt = s_tickedNow,
+			LastModifiedAt = TickedNow,
 			Version = 1,
 		});
 
@@ -79,7 +53,7 @@ public class CaseSingleAssignServiceTests : IAsyncDisposable
 		{
 			Action = "assigned",
 			ActionDisplayName = "Assigned",
-			PerformedAt = s_tickedNow,
+			PerformedAt = TickedNow,
 			PerformedById = "alice-1",
 			PerformedByName = "Alice Example",
 			StateId = "submitted",
@@ -92,7 +66,7 @@ public class CaseSingleAssignServiceTests : IAsyncDisposable
 			["previousAssigneeName"] = null,
 		});
 
-		var auditCount = await _clientFactory
+		var auditCount = await ClientFactory
 			.GetCollection<AuditEvent>(AuditEventService.AuditEventCollectionName)
 			.CountDocumentsAsync(FilterDefinition<AuditEvent>.Empty, cancellationToken: ct);
 		auditCount.Should().Be(1);
@@ -106,7 +80,7 @@ public class CaseSingleAssignServiceTests : IAsyncDisposable
 		{
 			c.AssignedToId = "bob-2";
 			c.AssignedToName = "Bob Other";
-			c.AssignedAt = s_initialNow;
+			c.AssignedAt = InitialNow;
 			c.AssignedBy = "bob-2";
 		});
 
@@ -149,7 +123,7 @@ public class CaseSingleAssignServiceTests : IAsyncDisposable
 		var seeded = NewCase(Ulid.NewUlid().ToString());
 		seeded.AssignedToId = "alice-1";
 		seeded.AssignedToName = "Alice Example";
-		seeded.AssignedAt = s_initialNow;
+		seeded.AssignedAt = InitialNow;
 		seeded.AssignedBy = "alice-1";
 
 		var persistence = Substitute.For<ICasePersistence>();
@@ -159,7 +133,7 @@ public class CaseSingleAssignServiceTests : IAsyncDisposable
 			new CaseRegistry([BuildType()]),
 			persistence,
 			NullLogger<CaseService>.Instance,
-			_time
+			Time
 		);
 
 		var result = await service.AssignAsync(
@@ -228,7 +202,7 @@ public class CaseSingleAssignServiceTests : IAsyncDisposable
 			new CaseRegistry([BuildType()]),
 			persistence,
 			NullLogger<CaseService>.Instance,
-			_time
+			Time
 		);
 
 		var result = await service.AssignAsync(caseId, "alice-1", "Alice", "Alice", User("alice-1"), ct);
@@ -249,7 +223,7 @@ public class CaseSingleAssignServiceTests : IAsyncDisposable
 			new CaseRegistry([BuildType()]),
 			persistence,
 			NullLogger<CaseService>.Instance,
-			_time
+			Time
 		);
 
 		var overAssigneeId = new string('a', CaseService.MaxAssigneeIdLength + 1);
@@ -280,61 +254,4 @@ public class CaseSingleAssignServiceTests : IAsyncDisposable
 			ct
 		);
 	}
-
-	private CaseService BuildService() =>
-		new(new CaseRegistry([BuildType()]), _persistence, NullLogger<CaseService>.Instance, _time);
-
-	private static CaseModuleConfig BuildType()
-	{
-		var states = new[]
-		{
-			new CaseState("submitted", "Submitted"),
-			new CaseState("approved", "Approved", IsTerminal: true),
-		};
-		return TestCaseType.Create(CaseType, "Test type", initialState: states[0], states: states);
-	}
-
-	private static Case NewCase(string id, string nation = "ENGLAND", string caseType = CaseType) =>
-		new()
-		{
-			Id = id,
-			SourceSystemId = Ulid.NewUlid().ToString(),
-			CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
-			Nation = nation,
-			OrgId = "test-org",
-			CaseType = caseType,
-			StateId = "submitted",
-			SubmittedAt = s_initialNow,
-			LastModifiedAt = s_initialNow,
-			SubmittedBy = "test-client",
-		};
-
-	private async Task<Case> SeedAsync(
-		string stateId = "submitted",
-		string nation = "ENGLAND",
-		string caseType = CaseType,
-		Action<Case>? configure = null
-	)
-	{
-		var caseRecord = NewCase(Ulid.NewUlid().ToString(), nation, caseType);
-		caseRecord.StateId = stateId;
-		configure?.Invoke(caseRecord);
-		await _clientFactory
-			.GetCollection<Case>("cases")
-			.InsertOneAsync(caseRecord, cancellationToken: TestContext.Current.CancellationToken);
-		return caseRecord;
-	}
-
-	private async Task<Case> GetAsync(string id) =>
-		TestAsserts.NotNull(await _persistence.GetByIdAsync(id, TestContext.Current.CancellationToken));
-
-	private static ClaimsPrincipal User(string userId) => TestCaseworkerClaims.Principal(userId);
-
-	private static ClaimsPrincipal PrincipalWithout(string omittedClaimType) =>
-		new(
-			new ClaimsIdentity(
-				TestCaseworkerClaims.StandardClaims.Where(c => c.Type != omittedClaimType),
-				"test"
-			)
-		);
 }

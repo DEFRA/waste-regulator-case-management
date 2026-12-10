@@ -92,6 +92,19 @@ public interface ICaseService
 	);
 
 	/// <summary>
+	/// Unassign up to <see cref="CaseService.MaxBulkUnassignCount"/> cases.
+	/// Validates the request up front, then processes each deduplicated case
+	/// in its own transaction so eligible cases succeed even when others fail.
+	/// Already-unassigned cases are idempotent no-ops included in
+	/// <see cref="BulkUnassignResult.Unassigned"/>.
+	/// </summary>
+	Task<BulkUnassignResult> UnassignManyAsync(
+		BulkUnassignCommand command,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken = default
+	);
+
+	/// <summary>
 	/// Append a free-text case-level note (RA-96). The author's id and
 	/// <paramref name="actorName"/> are snapshotted at the time of the call
 	/// so the audit narrative survives later directory changes. Notes are append-only; this is the only mutation the
@@ -478,6 +491,7 @@ public sealed class CaseService : ICaseService
 	}
 
 	public const int MaxBulkAssignCount = 100;
+	public const int MaxBulkUnassignCount = 100;
 
 	public async Task<CaseActionResult> AssignAsync(
 		string caseId,
@@ -533,9 +547,9 @@ public sealed class CaseService : ICaseService
 			return BulkAssignResult.Failure(targetFailure.Code, targetFailure.Message);
 		}
 
-		if (!TryValidateAndDeduplicateCaseIds(command.CaseIds, out var caseIds, out var caseIdsFailure))
+		if (!TryValidateAndDeduplicateCaseIds(command.CaseIds, MaxBulkAssignCount, out var caseIds, out var caseIdsFailure))
 		{
-			return caseIdsFailure;
+			return BulkAssignResult.Failure(caseIdsFailure.Code, caseIdsFailure.Message);
 		}
 
 		var assigned = new List<Case>();
@@ -610,8 +624,9 @@ public sealed class CaseService : ICaseService
 
 	private static bool TryValidateAndDeduplicateCaseIds(
 		IReadOnlyList<string>? rawCaseIds,
+		int maxCount,
 		[NotNullWhen(true)] out List<string>? caseIds,
-		[NotNullWhen(false)] out BulkAssignResult? failure
+		[NotNullWhen(false)] out AssignmentValidationFailure? failure
 	)
 	{
 		caseIds = null;
@@ -619,18 +634,18 @@ public sealed class CaseService : ICaseService
 
 		if (rawCaseIds is null || rawCaseIds.Count == 0)
 		{
-			failure = BulkAssignResult.Failure(
+			failure = new AssignmentValidationFailure(
 				CaseActionFailureCode.InvalidAssignment,
 				"'caseIds' must contain at least one case id."
 			);
 			return false;
 		}
 
-		if (rawCaseIds.Count > MaxBulkAssignCount)
+		if (rawCaseIds.Count > maxCount)
 		{
-			failure = BulkAssignResult.Failure(
+			failure = new AssignmentValidationFailure(
 				CaseActionFailureCode.InvalidAssignment,
-				$"'caseIds' must contain at most {MaxBulkAssignCount} case ids."
+				$"'caseIds' must contain at most {maxCount} case ids."
 			);
 			return false;
 		}
@@ -641,7 +656,7 @@ public sealed class CaseService : ICaseService
 		{
 			if (string.IsNullOrWhiteSpace(rawId))
 			{
-				failure = BulkAssignResult.Failure(
+				failure = new AssignmentValidationFailure(
 					CaseActionFailureCode.InvalidAssignment,
 					"'caseIds' must not contain blank case ids."
 				);
@@ -651,7 +666,7 @@ public sealed class CaseService : ICaseService
 			var trimmedId = rawId.Trim();
 			if (trimmedId.Length > MaxCaseIdLength)
 			{
-				failure = BulkAssignResult.Failure(
+				failure = new AssignmentValidationFailure(
 					CaseActionFailureCode.InvalidAssignment,
 					$"'caseIds' entries must be {MaxCaseIdLength} characters or fewer."
 				);
@@ -830,19 +845,80 @@ public sealed class CaseService : ICaseService
 		CancellationToken cancellationToken = default
 	)
 	{
-		if (RequireActorIdentity(user) is { } identityFailure)
+		if (!TryValidateUnassignActor(actorName, user, out var normalisedActorName, out var failure))
 		{
-			return identityFailure;
-		}
-		if (RequireCallerNation(user) is { } nationFailure)
-		{
-			return nationFailure;
-		}
-		if (NormaliseActorField(ref actorName, ActorNameLabel, MaxActorNameLength) is { } nameFailure)
-		{
-			return nameFailure;
+			return CaseActionResult.Failure(failure.Code, failure.Message);
 		}
 
+		return await UnassignCaseAsync(caseId, normalisedActorName, user, cancellationToken);
+	}
+
+	public async Task<BulkUnassignResult> UnassignManyAsync(
+		BulkUnassignCommand command,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken = default
+	)
+	{
+		ArgumentNullException.ThrowIfNull(command);
+
+		if (!TryValidateUnassignActor(command.ActorName, user, out var actorName, out var actorFailure))
+		{
+			return BulkUnassignResult.Failure(actorFailure.Code, actorFailure.Message);
+		}
+
+		if (!TryValidateAndDeduplicateCaseIds(command.CaseIds, MaxBulkUnassignCount, out var caseIds, out var caseIdsFailure))
+		{
+			return BulkUnassignResult.Failure(caseIdsFailure.Code, caseIdsFailure.Message);
+		}
+
+		var unassigned = new List<Case>();
+		var failed = new List<BulkUnassignCaseFailure>();
+
+		foreach (var caseId in caseIds)
+		{
+			var outcome = await UnassignCaseAsync(caseId, actorName, user, cancellationToken);
+			if (outcome.IsSuccess)
+			{
+				unassigned.Add(outcome.Case);
+			}
+			else
+			{
+				failed.Add(ToBulkUnassignFailure(caseId, outcome.FailureCode.Value, outcome.Message));
+			}
+		}
+
+		return BulkUnassignResult.Success(unassigned, failed);
+	}
+
+	private static bool TryValidateUnassignActor(
+		string? actorName,
+		ClaimsPrincipal user,
+		out string? normalisedActorName,
+		[NotNullWhen(false)] out AssignmentValidationFailure? failure
+	)
+	{
+		var actorFailure = RequireActorIdentity(user)
+			?? RequireCallerNation(user)
+			?? NormaliseActorField(ref actorName, ActorNameLabel, MaxActorNameLength);
+		if (actorFailure is { IsSuccess: false })
+		{
+			normalisedActorName = null;
+			failure = new AssignmentValidationFailure(actorFailure.FailureCode.Value, actorFailure.Message);
+			return false;
+		}
+
+		normalisedActorName = actorName;
+		failure = null;
+		return true;
+	}
+
+	private async Task<CaseActionResult> UnassignCaseAsync(
+		string caseId,
+		string? actorName,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken
+	)
+	{
 		var caseRecord = await _persistence.GetByIdAsync(caseId, cancellationToken);
 		if (caseRecord is null || !CaseNationScope.Includes(user, caseRecord))
 		{
@@ -860,7 +936,7 @@ public sealed class CaseService : ICaseService
 		if (caseRecord.AssignedToId is null)
 		{
 			// Idempotent: already unassigned, nothing to do. Flag as a
-			// replay so the endpoint can set X-Idempotent-Replay: true.
+			// replay so the single-case endpoint can set X-Idempotent-Replay: true.
 			return CaseActionResult.IdempotentReplay(caseRecord);
 		}
 
@@ -904,6 +980,21 @@ public sealed class CaseService : ICaseService
 		return CaseActionResult.Success(caseRecord);
 	}
 
+	private static BulkUnassignCaseFailure ToBulkUnassignFailure(
+		string caseId,
+		CaseActionFailureCode failureCode,
+		string message
+	)
+	{
+		var reason = failureCode switch
+		{
+			CaseActionFailureCode.CaseNotFound => BulkUnassignFailureReasons.NotFound,
+			CaseActionFailureCode.ConcurrencyConflict => BulkUnassignFailureReasons.ConcurrencyConflict,
+			_ => BulkUnassignFailureReasons.TerminalState,
+		};
+		return new BulkUnassignCaseFailure(caseId, reason, message);
+	}
+
 	/// <summary>
 	/// Maximum length of a single note body. Picked to comfortably hold a
 	/// long paragraph of assessor narrative without enabling the field as a
@@ -913,8 +1004,8 @@ public sealed class CaseService : ICaseService
 	public const int MaxNoteLength = 4000;
 
 	/// <summary>
-	/// Maximum length of each case id in a bulk assignment request,
-	/// preventing oversized query filters or echoed failure payloads.
+	/// Maximum length of each case id in a bulk assignment or unassignment
+	/// request, preventing oversized query filters or echoed failure payloads.
 	/// </summary>
 	public const int MaxCaseIdLength = 128;
 
