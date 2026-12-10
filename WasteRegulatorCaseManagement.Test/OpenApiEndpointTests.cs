@@ -41,6 +41,7 @@ public class OpenApiEndpointTests
 
 	[Theory]
 	[InlineData("SubmitCase")]
+	[InlineData("AssignCase")]
 	[InlineData("AssignCases")]
 	[InlineData("AddCaseNote")]
 	[InlineData("ApplyCaseAction")]

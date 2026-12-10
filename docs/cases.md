@@ -258,6 +258,10 @@ If both are supplied, the list holds the cases assigned to that user or to no on
 ### Endpoints
 
 ```
+POST /cases/{id}/assign
+  Body: { "assigneeId": "<userId>", "assigneeName": "<display name>", "actorName": "<display name>" }
+  Authorization: a caseworker in the case's nation.
+
 POST /cases/assign
   Body: {
     "caseIds": ["<caseId>"],
@@ -286,7 +290,7 @@ It returns `200 OK` with `{ "assigned": [CaseListItemResponse], "failed": [{ "ca
 - `terminal_state` — the case has concluded (or its template is unavailable).
 - `concurrency_conflict` — a concurrent update conflicted with the assignment.
 
-`POST /cases/{id}/unassign` and `POST /cases/assign` (when `onlyIfUnassigned` is `false`) are idempotent: unassigning an already-unassigned item or assigning a case to its current assignee returns the existing state with no audit churn. When `onlyIfUnassigned` is `true`, `POST /cases/assign` leaves already-assigned cases unchanged and reports them in `failed` with reason `already_assigned`.
+`POST /cases/{id}/assign` and `POST /cases/{id}/unassign` are idempotent: assigning an item to its current assignee or unassigning an already-unassigned item returns the existing state with no audit churn. `POST /cases/assign` is also idempotent for already-assigned cases when `onlyIfUnassigned` is `false`, whereas `onlyIfUnassigned: true` leaves already-assigned cases unchanged and reports them in `failed` with reason `already_assigned`.
 
 ## Notes (RA-96)
 
@@ -342,7 +346,7 @@ processor publishes only those events (filtered by the presence of
 ### Mechanism
 
 Every state-changing engine call (`SubmitAsync`,
-`ApplyActionAsync`, `AssignManyAsync`, `UnassignAsync`, `AddNoteAsync`)
+`ApplyActionAsync`, `AssignAsync`, `AssignManyAsync`, `UnassignAsync`, `AddNoteAsync`)
 automatically appends a `CaseTimelineEntry` to `Case.Timeline` on
 success. The framework owns this, so every case type has an identical audit
 trail. The submission entry
