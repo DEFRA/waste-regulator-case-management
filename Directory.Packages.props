@@ -1,0 +1,58 @@
+<Project>
+  <!-- Central Package Management: every NuGet version for the solution lives here.
+       https://learn.microsoft.com/nuget/consume-packages/central-package-management -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+
+  <ItemGroup Label="Direct dependencies">
+    <PackageVersion Include="AwesomeAssertions" Version="9.6.0" />
+    <PackageVersion Include="AWSSDK.Extensions.NETCore.Setup" Version="4.1.0.6" />
+    <PackageVersion Include="AWSSDK.SecurityToken" Version="4.1.3.2" />
+    <PackageVersion Include="AWSSDK.SimpleNotificationService" Version="4.1.0.5" />
+    <PackageVersion Include="Elastic.CommonSchema.Serilog" Version="9.0.0" />
+    <PackageVersion Include="Elastic.Serilog.Enrichers.Web" Version="9.0.0" />
+    <PackageVersion Include="EphemeralMongo" Version="3.4.0" />
+    <PackageVersion Include="GovukNotify" Version="8.2.0" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.HeaderPropagation" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
+    <PackageVersion Include="MongoDB.Driver" Version="3.14.1" />
+    <PackageVersion Include="MongoDB.Driver.Authentication.AWS" Version="3.14.1" />
+    <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageVersion Include="NSubstitute" Version="6.2.0" />
+    <PackageVersion Include="NUlid" Version="1.7.3" />
+    <PackageVersion Include="Polly.Core" Version="8.9.1" />
+    <PackageVersion Include="Serilog.AspNetCore" Version="11.0.1" />
+    <PackageVersion Include="Serilog.Enrichers.ClientInfo" Version="3.0.0" />
+    <PackageVersion Include="Serilog.Enrichers.Environment" Version="3.0.1" />
+    <PackageVersion Include="Serilog.Enrichers.Thread" Version="4.0.0" />
+    <PackageVersion Include="Serilog.Formatting.Compact" Version="3.1.0" />
+    <PackageVersion Include="Serilog.Settings.Configuration" Version="11.0.1" />
+    <PackageVersion Include="SharpCompress" Version="0.50.12" />
+    <PackageVersion Include="Snappier" Version="1.3.3" />
+    <PackageVersion Include="Swashbuckle.AspNetCore.ReDoc" Version="11.0.1" />
+    <PackageVersion Include="Swashbuckle.AspNetCore.SwaggerUI" Version="11.0.1" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
+  </ItemGroup>
+
+  <!-- Transitive pins: no project references these directly. Each one forces a
+       patched version of something a direct dependency pulls in. Once the parent
+       ships the fix, `dotnet nuget why WasteRegulatorCaseManagement <package>` will show
+       it resolving that version anyway and the pin can go. -->
+  <ItemGroup Label="Transitive pins">
+    <!-- https://github.com/advisories/GHSA-jhxf-6qff-p2jg
+         via Serilog.Settings.Configuration and (tests) Microsoft.AspNetCore.Mvc.Testing
+         and Microsoft.Testing.Extensions.CodeCoverage, all → Microsoft.Extensions.DependencyModel -->
+    <PackageVersion Include="System.Text.Json" Version="11.0.1" />
+    <!-- https://github.com/advisories/GHSA-jhxf-6qff-p2jg
+         via Microsoft.AspNetCore.Authentication.JwtBearer → Microsoft.IdentityModel.Tokens -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+  </ItemGroup>
+</Project>
