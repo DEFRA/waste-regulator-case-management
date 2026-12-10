@@ -2,6 +2,7 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY WasteRegulatorCaseManagement.sln ./
+COPY Directory.Packages.props ./
 COPY WasteRegulatorCaseManagement/WasteRegulatorCaseManagement.csproj WasteRegulatorCaseManagement/
 COPY WasteRegulatorCaseManagement.Test/WasteRegulatorCaseManagement.Test.csproj WasteRegulatorCaseManagement.Test/
 RUN dotnet restore WasteRegulatorCaseManagement.sln

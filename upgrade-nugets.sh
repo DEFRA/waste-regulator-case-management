@@ -13,11 +13,9 @@ then
 	dotnet tool install --global dotnet-outdated-tool
 fi
 
-dotnet outdated -u
+dotnet outdated --upgrade # --version-lock Major
 
-if git diff --quiet mise.toml \
-  WasteRegulatorCaseManagement/WasteRegulatorCaseManagement.csproj \
-  WasteRegulatorCaseManagement.Test/WasteRegulatorCaseManagement.Test.csproj; then
+if git diff --quiet mise.toml Directory.Packages.props; then
   echo "No package updates available, nothing to do"
   exit 0
 fi
@@ -27,6 +25,5 @@ dotnet test
 
 echo "Committing upgrades..."
 git commit --include mise.toml \
---include WasteRegulatorCaseManagement/WasteRegulatorCaseManagement.csproj \
---include WasteRegulatorCaseManagement.Test/WasteRegulatorCaseManagement.Test.csproj \
+--include Directory.Packages.props \
 --message "chore: Dependency upgrades (nuget)"
