@@ -36,14 +36,15 @@ public static class CaseEndpoints
 	// The caps are deliberately generous for the legitimate use cases
 	// (a real submission payload is well under 1 MB; a note or an action's
 	// decision is well under 100 KB; assign and unassign carry only a few
-	// short user fields at 10 KB; bulk assign carries up to 100 case ids plus
-	// assignee and actor fields at 25 KB).
+	// short user fields at 10 KB; bulk assign and bulk unassign carry up to
+	// 100 case ids plus optional user fields at 25 KB).
 	public const long MaxSubmitBodyBytes = 1 * 1024 * 1024; // 1 MB
 	public const long MaxNoteBodyBytes = 100 * 1024; // 100 KB
 	public const long MaxActionBodyBytes = 100 * 1024; // 100 KB
 	public const long MaxAssignBodyBytes = 10 * 1024; // 10 KB
 	public const long MaxUnassignBodyBytes = 10 * 1024; // 10 KB
 	public const long MaxBulkAssignBodyBytes = 25 * 1024; // 25 KB
+	public const long MaxBulkUnassignBodyBytes = 25 * 1024; // 25 KB
 
 	[ExcludeFromCodeCoverage]
 	public static IEndpointRouteBuilder MapCaseFrameworkEndpoints(
@@ -149,6 +150,24 @@ public static class CaseEndpoints
 			.ProducesProblem(StatusCodes.Status409Conflict)
 			.DisableValidation()
 			.WithMetadata(new RequestSizeLimitAttribute(MaxAssignBodyBytes))
+			.RequireAuthorization();
+
+		group
+			.MapPost("/unassign", UnassignMany)
+			.WithName("UnassignCases")
+			.WithSummary("Unassign multiple cases")
+			.WithDescription(
+				"Unassigns up to 100 cases in one request, applying each case in its own transaction. "
+					+ "Cases that are already unassigned are left unchanged and returned in `unassigned` "
+					+ "without writing a timeline entry. Missing or cross-nation cases are reported in "
+					+ "`failed` as `not_found`, concluded cases as `terminal_state`, and concurrent update "
+					+ "races as `concurrency_conflict`."
+			)
+			.ProducesProblem(StatusCodes.Status400BadRequest)
+			.ProducesProblem(StatusCodes.Status401Unauthorized)
+			.ProducesProblem(StatusCodes.Status403Forbidden)
+			.DisableValidation()
+			.WithMetadata(new RequestSizeLimitAttribute(MaxBulkUnassignBodyBytes))
 			.RequireAuthorization();
 
 		group
@@ -531,6 +550,31 @@ public static class CaseEndpoints
 			.ToList();
 
 		return TypedResults.Ok(new BulkAssignCasesResponse(assigned, failed));
+	}
+
+	internal static async Task<Results<Ok<BulkUnassignCasesResponse>, ProblemHttpResult>> UnassignMany(
+		BulkUnassignCasesRequest body,
+		HttpContext httpContext,
+		[FromServices] ICaseService engine,
+		CancellationToken cancellationToken
+	)
+	{
+		var command = new BulkUnassignCommand(body.CaseIds, body.ActorName);
+
+		var result = await engine.UnassignManyAsync(command, httpContext.User, cancellationToken);
+		if (!result.IsSuccess)
+		{
+			return FailureProblem(result.FailureCode, result.Message);
+		}
+
+		var unassigned = result
+			.Unassigned.Select(c => CaseWireProjection.ToListItemResponse(engine.Project(c)))
+			.ToList();
+		var failed = result
+			.Failed.Select(f => new BulkUnassignCaseFailureResponse(f.CaseId, f.Reason, f.Message))
+			.ToList();
+
+		return TypedResults.Ok(new BulkUnassignCasesResponse(unassigned, failed));
 	}
 
 	internal static async Task<Results<Ok<CaseResponse>, NotFound, ProblemHttpResult>> Unassign(

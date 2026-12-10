@@ -1,0 +1,19 @@
+info:
+  name: Bulk unassign cases
+  type: http
+  seq: 12
+http:
+  method: POST
+  url: "{{baseUrl}}/cases/unassign"
+  auth: inherit
+  body:
+    type: json
+    data: |-
+      {
+        "caseIds": [
+          "{{caseId}}"
+        ],
+        "actorName": "{{userName}}"
+      }
+settings:
+  encodeUrl: true

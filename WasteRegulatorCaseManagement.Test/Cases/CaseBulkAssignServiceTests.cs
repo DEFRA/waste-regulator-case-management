@@ -1,7 +1,6 @@
 using System.Security.Claims;
 using AwesomeAssertions.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Time.Testing;
 using MongoDB.Driver;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -17,34 +16,9 @@ namespace WasteRegulatorCaseManagement.Test.Cases;
 /// Persistence-backed cases assert against documents re-read from MongoDB
 /// (including <c>auditEvents</c> written inside each per-case transaction).
 /// </summary>
-public class CaseBulkAssignServiceTests : IAsyncDisposable
+public class CaseBulkAssignServiceTests(MongoIntegrationFixture fixture)
+	: CaseAssignServiceTestBase(fixture, "bulksvc")
 {
-	private const string CaseType = "test-type";
-	private static readonly DateTime s_initialNow = new(2026, 4, 27, 10, 0, 0, DateTimeKind.Utc);
-	private static readonly DateTime s_tickedNow = s_initialNow.AddMinutes(5);
-
-	private readonly TestMongoDbClientFactory _clientFactory;
-	private readonly string _databaseName;
-	private readonly CasePersistence _persistence;
-	private readonly FakeTimeProvider _time = new(new DateTimeOffset(s_tickedNow));
-
-	public CaseBulkAssignServiceTests(MongoIntegrationFixture fixture)
-	{
-		_databaseName = MongoIntegrationFixture.NewDatabaseName("bulksvc");
-		_clientFactory = new TestMongoDbClientFactory(fixture.ConnectionString, _databaseName);
-		_persistence = new CasePersistence(
-			_clientFactory,
-			NullLoggerFactory.Instance,
-			new CaseRegistry([]),
-			new AuditEventService(_clientFactory, _time)
-		);
-	}
-
-	public async ValueTask DisposeAsync()
-	{
-		await _clientFactory.GetClient().DropDatabaseAsync(_databaseName);
-		GC.SuppressFinalize(this);
-	}
 
 	[Theory]
 	[InlineData(1)]
@@ -81,9 +55,9 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 			{
 				AssignedToId = "alice-1",
 				AssignedToName = "Alice Example",
-				AssignedAt = s_tickedNow,
+				AssignedAt = TickedNow,
 				AssignedBy = "alice-1",
-				LastModifiedAt = s_tickedNow,
+				LastModifiedAt = TickedNow,
 				Version = 1,
 			});
 
@@ -92,7 +66,7 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 			{
 				Action = "assigned",
 				ActionDisplayName = "Assigned",
-				PerformedAt = s_tickedNow,
+				PerformedAt = TickedNow,
 				PerformedById = "alice-1",
 				PerformedByName = "Alice Example",
 				StateId = "submitted",
@@ -106,7 +80,7 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 			});
 		}
 
-		var auditCount = await _clientFactory
+		var auditCount = await ClientFactory
 			.GetCollection<AuditEvent>(AuditEventService.AuditEventCollectionName)
 			.CountDocumentsAsync(FilterDefinition<AuditEvent>.Empty, cancellationToken: ct);
 		auditCount.Should().Be(count);
@@ -147,7 +121,7 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 		{
 			c.AssignedToId = "bob-2";
 			c.AssignedToName = "Bob Other";
-			c.AssignedAt = s_initialNow;
+			c.AssignedAt = InitialNow;
 			c.AssignedBy = "bob-2";
 		});
 
@@ -190,7 +164,7 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 		{
 			c.AssignedToId = "alice-1";
 			c.AssignedToName = "Alice Example";
-			c.AssignedAt = s_initialNow;
+			c.AssignedAt = InitialNow;
 			c.AssignedBy = "alice-1";
 		});
 
@@ -225,14 +199,14 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 		{
 			c.AssignedToId = "bob-2";
 			c.AssignedToName = "Bob Other";
-			c.AssignedAt = s_initialNow;
+			c.AssignedAt = InitialNow;
 			c.AssignedBy = "bob-2";
 		});
 		var assignedToAlice = await SeedAsync(configure: c =>
 		{
 			c.AssignedToId = "alice-1";
 			c.AssignedToName = "Alice Example";
-			c.AssignedAt = s_initialNow;
+			c.AssignedAt = InitialNow;
 			c.AssignedBy = "alice-1";
 		});
 
@@ -317,7 +291,7 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 			new CaseRegistry([BuildType()]),
 			persistence,
 			NullLogger<CaseService>.Instance,
-			_time
+			Time
 		);
 
 		var command = new BulkAssignCommand(
@@ -358,7 +332,7 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 			new CaseRegistry([BuildType()]),
 			persistence,
 			NullLogger<CaseService>.Instance,
-			_time
+			Time
 		);
 
 		var command = new BulkAssignCommand(
@@ -422,7 +396,7 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 		var maxCases = Enumerable.Range(0, CaseService.MaxBulkAssignCount)
 			.Select(i => NewCase(i == 0 ? maxCaseId : Ulid.NewUlid().ToString()))
 			.ToList();
-		await _clientFactory.GetCollection<Case>("cases").InsertManyAsync(maxCases, cancellationToken: ct);
+		await ClientFactory.GetCollection<Case>("cases").InsertManyAsync(maxCases, cancellationToken: ct);
 
 		var maxAssigneeId = new string('a', CaseService.MaxAssigneeIdLength);
 		var maxAssigneeName = new string('b', CaseService.MaxActorNameLength);
@@ -492,7 +466,7 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 			new CaseRegistry([BuildType()]),
 			persistence,
 			NullLogger<CaseService>.Instance,
-			_time
+			Time
 		);
 
 		var overLimitIds = Enumerable.Range(0, CaseService.MaxBulkAssignCount + 1)
@@ -531,61 +505,4 @@ public class CaseBulkAssignServiceTests : IAsyncDisposable
 			ct
 		);
 	}
-
-	private CaseService BuildService() =>
-		new(new CaseRegistry([BuildType()]), _persistence, NullLogger<CaseService>.Instance, _time);
-
-	private static CaseModuleConfig BuildType()
-	{
-		var states = new[]
-		{
-			new CaseState("submitted", "Submitted"),
-			new CaseState("approved", "Approved", IsTerminal: true),
-		};
-		return TestCaseType.Create(CaseType, "Test type", initialState: states[0], states: states);
-	}
-
-	private static Case NewCase(string id, string nation = "ENGLAND", string caseType = CaseType) =>
-		new()
-		{
-			Id = id,
-			SourceSystemId = Ulid.NewUlid().ToString(),
-			CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
-			Nation = nation,
-			OrgId = "test-org",
-			CaseType = caseType,
-			StateId = "submitted",
-			SubmittedAt = s_initialNow,
-			LastModifiedAt = s_initialNow,
-			SubmittedBy = "test-client",
-		};
-
-	private async Task<Case> SeedAsync(
-		string stateId = "submitted",
-		string nation = "ENGLAND",
-		string caseType = CaseType,
-		Action<Case>? configure = null
-	)
-	{
-		var caseRecord = NewCase(Ulid.NewUlid().ToString(), nation, caseType);
-		caseRecord.StateId = stateId;
-		configure?.Invoke(caseRecord);
-		await _clientFactory
-			.GetCollection<Case>("cases")
-			.InsertOneAsync(caseRecord, cancellationToken: TestContext.Current.CancellationToken);
-		return caseRecord;
-	}
-
-	private async Task<Case> GetAsync(string id) =>
-		TestAsserts.NotNull(await _persistence.GetByIdAsync(id, TestContext.Current.CancellationToken));
-
-	private static ClaimsPrincipal User(string userId) => TestCaseworkerClaims.Principal(userId);
-
-	private static ClaimsPrincipal PrincipalWithout(string omittedClaimType) =>
-		new(
-			new ClaimsIdentity(
-				TestCaseworkerClaims.StandardClaims.Where(c => c.Type != omittedClaimType),
-				"test"
-			)
-		);
 }
