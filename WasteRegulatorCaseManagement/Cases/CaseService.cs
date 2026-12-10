@@ -53,6 +53,22 @@ public interface ICaseService
 	);
 
 	/// <summary>
+	/// Assign (or re-assign) a case to <paramref name="assigneeId"/>,
+	/// snapshotting <paramref name="assigneeName"/> alongside the id so list
+	/// views do not need a separate user lookup. RA-323: every caseworker
+	/// may assign to anyone, including re-assigning an already-assigned
+	/// item — there is no separate permission tier.
+	/// </summary>
+	Task<CaseActionResult> AssignAsync(
+		string caseId,
+		string? assigneeId,
+		string? assigneeName,
+		string? actorName,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken = default
+	);
+
+	/// <summary>
 	/// Assign up to <see cref="CaseService.MaxBulkAssignCount"/> cases to one
 	/// caseworker. Validates the request up front, then processes each
 	/// deduplicated case in its own transaction so eligible cases succeed
@@ -463,6 +479,39 @@ public sealed class CaseService : ICaseService
 
 	public const int MaxBulkAssignCount = 100;
 
+	public async Task<CaseActionResult> AssignAsync(
+		string caseId,
+		string? assigneeId,
+		string? assigneeName,
+		string? actorName,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken = default
+	)
+	{
+		if (!TryValidateAssignmentTarget(
+			assigneeId,
+			assigneeName,
+			actorName,
+			onlyIfUnassigned: false,
+			user,
+			out var target,
+			out var validationFailure
+		))
+		{
+			return CaseActionResult.Failure(validationFailure.Code, validationFailure.Message);
+		}
+
+		var outcome = await AssignCaseAsync(caseId, target, user, cancellationToken);
+		if (outcome.IsSuccess)
+		{
+			return outcome.IsIdempotentReplay
+				? CaseActionResult.IdempotentReplay(outcome.Assigned)
+				: CaseActionResult.Success(outcome.Assigned);
+		}
+
+		return CaseActionResult.Failure(outcome.FailureCode.Value, outcome.Failure.Message);
+	}
+
 	public async Task<BulkAssignResult> AssignManyAsync(
 		BulkAssignCommand command,
 		ClaimsPrincipal user,
@@ -481,7 +530,7 @@ public sealed class CaseService : ICaseService
 			out var targetFailure
 		))
 		{
-			return targetFailure;
+			return BulkAssignResult.Failure(targetFailure.Code, targetFailure.Message);
 		}
 
 		if (!TryValidateAndDeduplicateCaseIds(command.CaseIds, out var caseIds, out var caseIdsFailure))
@@ -515,7 +564,7 @@ public sealed class CaseService : ICaseService
 		bool onlyIfUnassigned,
 		ClaimsPrincipal user,
 		[NotNullWhen(true)] out AssignmentTarget? target,
-		[NotNullWhen(false)] out BulkAssignResult? failure
+		[NotNullWhen(false)] out AssignmentValidationFailure? failure
 	)
 	{
 		target = null;
@@ -526,13 +575,13 @@ public sealed class CaseService : ICaseService
 			?? NormaliseActorField(ref assigneeName, "Assignee name", MaxActorNameLength);
 		if (actorFailure is { IsSuccess: false })
 		{
-			failure = BulkAssignResult.Failure(actorFailure.FailureCode.Value, actorFailure.Message);
+			failure = new AssignmentValidationFailure(actorFailure.FailureCode.Value, actorFailure.Message);
 			return false;
 		}
 
 		if (string.IsNullOrWhiteSpace(assigneeId))
 		{
-			failure = BulkAssignResult.Failure(
+			failure = new AssignmentValidationFailure(
 				CaseActionFailureCode.InvalidAssignment,
 				"Assignee id is required."
 			);
@@ -542,7 +591,7 @@ public sealed class CaseService : ICaseService
 		var trimmedAssigneeId = assigneeId.Trim();
 		if (trimmedAssigneeId.Length > MaxAssigneeIdLength)
 		{
-			failure = BulkAssignResult.Failure(
+			failure = new AssignmentValidationFailure(
 				CaseActionFailureCode.InvalidAssignment,
 				$"Assignee id must be {MaxAssigneeIdLength} characters or fewer."
 			);
@@ -626,19 +675,33 @@ public sealed class CaseService : ICaseService
 		bool OnlyIfUnassigned
 	);
 
+	private sealed record AssignmentValidationFailure(
+		CaseActionFailureCode Code,
+		string Message
+	);
+
 	private sealed record SingleAssignOutcome(
 		Case? Assigned,
-		BulkAssignCaseFailure? Failure
+		BulkAssignCaseFailure? Failure,
+		bool IsIdempotentReplay = false,
+		CaseActionFailureCode? FailureCode = null
 	)
 	{
 		[MemberNotNullWhen(true, nameof(Assigned))]
-		[MemberNotNullWhen(false, nameof(Failure))]
+		[MemberNotNullWhen(false, nameof(Failure), nameof(FailureCode))]
 		public bool IsSuccess => Failure is null;
 
 		public static SingleAssignOutcome Succeeded(Case caseRecord) => new(caseRecord, null);
 
-		public static SingleAssignOutcome Failed(string caseId, string reason, string message) =>
-			new(null, new BulkAssignCaseFailure(caseId, reason, message));
+		public static SingleAssignOutcome IdempotentReplay(Case caseRecord) =>
+			new(caseRecord, null, IsIdempotentReplay: true);
+
+		public static SingleAssignOutcome Failed(
+			string caseId,
+			string reason,
+			string message,
+			CaseActionFailureCode failureCode
+		) => new(null, new BulkAssignCaseFailure(caseId, reason, message), FailureCode: failureCode);
 	}
 
 	private async Task<SingleAssignOutcome> AssignCaseAsync(
@@ -654,7 +717,8 @@ public sealed class CaseService : ICaseService
 			return SingleAssignOutcome.Failed(
 				caseId,
 				BulkAssignFailureReasons.NotFound,
-				$"No case exists with id '{caseId}'."
+				$"No case exists with id '{caseId}'.",
+				CaseActionFailureCode.CaseNotFound
 			);
 		}
 
@@ -663,7 +727,8 @@ public sealed class CaseService : ICaseService
 			return SingleAssignOutcome.Failed(
 				caseId,
 				BulkAssignFailureReasons.TerminalState,
-				terminalFailure.Message
+				terminalFailure.Message,
+				terminalFailure.FailureCode.Value
 			);
 		}
 
@@ -672,7 +737,8 @@ public sealed class CaseService : ICaseService
 			return SingleAssignOutcome.Failed(
 				caseId,
 				BulkAssignFailureReasons.AlreadyAssigned,
-				"Case is already assigned."
+				"Case is already assigned.",
+				CaseActionFailureCode.InvalidAssignment
 			);
 		}
 
@@ -689,8 +755,10 @@ public sealed class CaseService : ICaseService
 		if (alreadyAssignedToSameUser)
 		{
 			// Re-assigning to the same user when onlyIfUnassigned is false is a
-			// no-op: persist nothing and write no audit entry.
-			return SingleAssignOutcome.Succeeded(caseRecord);
+			// no-op: persist nothing, write no audit entry, and tell the caller
+			// this was a replay so the single-case endpoint can surface
+			// X-Idempotent-Replay: true.
+			return SingleAssignOutcome.IdempotentReplay(caseRecord);
 		}
 
 		var previousAssigneeId = caseRecord.AssignedToId;
@@ -730,7 +798,8 @@ public sealed class CaseService : ICaseService
 					return SingleAssignOutcome.Failed(
 						caseId,
 						BulkAssignFailureReasons.AlreadyAssigned,
-						"Case is already assigned."
+						"Case is already assigned.",
+						CaseActionFailureCode.InvalidAssignment
 					);
 				}
 			}
@@ -738,7 +807,8 @@ public sealed class CaseService : ICaseService
 			return SingleAssignOutcome.Failed(
 				caseId,
 				BulkAssignFailureReasons.ConcurrencyConflict,
-				$"Case '{caseRecord.Id}' was modified concurrently. Reload the case and retry."
+				$"Case '{caseRecord.Id}' was modified concurrently. Reload the case and retry.",
+				CaseActionFailureCode.ConcurrencyConflict
 			);
 		}
 		_logger.LogInformation(

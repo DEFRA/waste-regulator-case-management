@@ -1,7 +1,7 @@
 info:
   name: Bulk assign cases
   type: http
-  seq: 7
+  seq: 11
 http:
   method: POST
   url: "{{baseUrl}}/cases/assign"

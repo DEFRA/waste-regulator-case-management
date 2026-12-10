@@ -3,18 +3,10 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using AwesomeAssertions.Execution;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Logging;
 using NUlid;
-using WasteRegulatorCaseManagement.AuditEvents;
-using WasteRegulatorCaseManagement.Auth;
 using WasteRegulatorCaseManagement.Cases;
 using WasteRegulatorCaseManagement.Test.TestSupport;
-using WasteRegulatorCaseManagement.Utils.Mongo;
 
 namespace WasteRegulatorCaseManagement.Test.Cases;
 
@@ -34,14 +26,14 @@ public class CaseBulkAssignEndpointsTests
 	public async Task Bulk_assign_assigns_ten_mixed_producer_type_csoc_cases_in_one_request()
 	{
 		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new BulkAssignFactory(_fixture, userId: "alice-1");
+		await using var factory = new CaseAssignEndpointTestFactory(_fixture, "bulkep", userId: "alice-1");
 		using var client = factory.CreateClient();
 
 		var caseIds = new List<string>();
 		for (var i = 0; i < 10; i++)
 		{
 			var producerType = i % 2 == 0 ? "DIRECT_PRODUCER" : "COMPLIANCE_SCHEME";
-			var caseRecord = NewCsocCase(producerType: producerType);
+			var caseRecord = CaseAssignEndpointTestFactory.NewCsocCase(producerType: producerType);
 			await factory.SeedAsync(caseRecord, ct);
 			caseIds.Add(caseRecord.Id);
 		}
@@ -90,12 +82,12 @@ public class CaseBulkAssignEndpointsTests
 	public async Task Bulk_assign_returns_partial_success_when_some_cases_are_already_assigned()
 	{
 		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new BulkAssignFactory(_fixture, userId: "alice-1");
+		await using var factory = new CaseAssignEndpointTestFactory(_fixture, "bulkep", userId: "alice-1");
 		using var client = factory.CreateClient();
 
-		var first = NewCsocCase();
-		var second = NewCsocCase();
-		var alreadyTaken = NewCsocCase(configure: c =>
+		var first = CaseAssignEndpointTestFactory.NewCsocCase();
+		var second = CaseAssignEndpointTestFactory.NewCsocCase();
+		var alreadyTaken = CaseAssignEndpointTestFactory.NewCsocCase(configure: c =>
 		{
 			c.AssignedToId = "jason-1";
 			c.AssignedToName = "Jason Smith";
@@ -145,11 +137,11 @@ public class CaseBulkAssignEndpointsTests
 	public async Task Bulk_assign_returns_200_with_empty_assigned_when_all_cases_are_ineligible()
 	{
 		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new BulkAssignFactory(_fixture, userId: "alice-1", nation: "ENGLAND");
+		await using var factory = new CaseAssignEndpointTestFactory(_fixture, "bulkep", userId: "alice-1", nation: "ENGLAND");
 		using var client = factory.CreateClient();
 
-		var otherNation = NewCsocCase(nation: "WALES");
-		var concluded = NewCsocCase(configure: c =>
+		var otherNation = CaseAssignEndpointTestFactory.NewCsocCase(nation: "WALES");
+		var concluded = CaseAssignEndpointTestFactory.NewCsocCase(configure: c =>
 		{
 			c.StateId = "ACCEPTED";
 			c.IsTerminal = true;
@@ -193,7 +185,7 @@ public class CaseBulkAssignEndpointsTests
 	)
 	{
 		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new BulkAssignFactory(_fixture, includeClientId, userId, nation);
+		await using var factory = new CaseAssignEndpointTestFactory(_fixture, "bulkep", includeClientId, userId, nation);
 		using var client = factory.CreateClient();
 
 		var response = await client.PostAsJsonAsync(
@@ -213,10 +205,10 @@ public class CaseBulkAssignEndpointsTests
 	public async Task Bulk_assign_omitted_onlyIfUnassigned_defaults_to_false_and_reassigns()
 	{
 		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new BulkAssignFactory(_fixture, userId: "alice-1");
+		await using var factory = new CaseAssignEndpointTestFactory(_fixture, "bulkep", userId: "alice-1");
 		using var client = factory.CreateClient();
 
-		var existing = NewCsocCase(configure: c =>
+		var existing = CaseAssignEndpointTestFactory.NewCsocCase(configure: c =>
 		{
 			c.AssignedToId = "jason-1";
 			c.AssignedToName = "Jason Smith";
@@ -280,7 +272,7 @@ public class CaseBulkAssignEndpointsTests
 	public async Task Bulk_assign_returns_400_for_invalid_request_payload(string payloadJson)
 	{
 		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new BulkAssignFactory(_fixture, userId: "alice-1");
+		await using var factory = new CaseAssignEndpointTestFactory(_fixture, "bulkep", userId: "alice-1");
 		using var client = factory.CreateClient();
 
 		var response = await client.PostAsync(
@@ -307,7 +299,7 @@ public class CaseBulkAssignEndpointsTests
 	public async Task Bulk_assign_returns_400_for_malformed_or_untyped_json(string rawJson)
 	{
 		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new BulkAssignFactory(_fixture, userId: "alice-1");
+		await using var factory = new CaseAssignEndpointTestFactory(_fixture, "bulkep", userId: "alice-1");
 		using var client = factory.CreateClient();
 
 		var response = await client.PostAsync(
@@ -323,10 +315,10 @@ public class CaseBulkAssignEndpointsTests
 	public async Task Bulk_assign_records_the_actor_name_from_the_body_on_the_timeline()
 	{
 		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new BulkAssignFactory(_fixture, userId: "actor-1");
+		await using var factory = new CaseAssignEndpointTestFactory(_fixture, "bulkep", userId: "actor-1");
 		using var client = factory.CreateClient();
 
-		var seeded = NewCsocCase();
+		var seeded = CaseAssignEndpointTestFactory.NewCsocCase();
 		await factory.SeedAsync(seeded, ct);
 
 		var response = await client.PostAsJsonAsync(
@@ -355,10 +347,10 @@ public class CaseBulkAssignEndpointsTests
 		// backend must accept any authenticated caller regardless of who
 		// submitted the case.
 		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new BulkAssignFactory(_fixture, userId: "actor-1");
+		await using var factory = new CaseAssignEndpointTestFactory(_fixture, "bulkep", userId: "actor-1");
 		using var client = factory.CreateClient();
 
-		var seeded = NewCsocCase(submittedBy: "other-tenant");
+		var seeded = CaseAssignEndpointTestFactory.NewCsocCase(submittedBy: "other-tenant");
 		await factory.SeedAsync(seeded, ct);
 
 		var response = await client.PostAsJsonAsync(
@@ -372,110 +364,5 @@ public class CaseBulkAssignEndpointsTests
 		response.StatusCode.Should().Be(HttpStatusCode.OK);
 		body.Failed.Should().BeEmpty();
 		body.Assigned.Should().BeEquivalentTo([new { Id = seeded.Id, AssignedToId = "alice-1" }]);
-	}
-
-	private static Case NewCsocCase(
-		string producerType = "DIRECT_PRODUCER",
-		string nation = "ENGLAND",
-		string submittedBy = "case-intake-processor",
-		Action<Case>? configure = null
-	)
-	{
-		var caseRecord = new Case
-		{
-			Id = Ulid.NewUlid().ToString(),
-			SourceSystemId = Ulid.NewUlid().ToString(),
-			CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
-			Nation = nation,
-			OrgId = "org-00456",
-			ProducerType = producerType,
-			CaseType = "CSoC",
-			StateId = "SUBMITTED",
-			SubmittedBy = submittedBy,
-		};
-		configure?.Invoke(caseRecord);
-		return caseRecord;
-	}
-
-	private sealed class BulkAssignFactory : WebApplicationFactory<Program>
-	{
-		private readonly MongoIntegrationFixture _fixture;
-		private readonly string _databaseName = MongoIntegrationFixture.NewDatabaseName("bulkep");
-		private readonly bool _includeClientId;
-		private readonly string? _userId;
-		private readonly string? _nation;
-
-		public BulkAssignFactory(
-			MongoIntegrationFixture fixture,
-			bool includeClientId = true,
-			string? userId = "test-user",
-			string? nation = "ENGLAND"
-		)
-		{
-			_fixture = fixture;
-			_includeClientId = includeClientId;
-			_userId = userId;
-			_nation = nation;
-		}
-
-		public ICasePersistence Persistence => Services.GetRequiredService<ICasePersistence>();
-
-		public Task SeedAsync(Case item, CancellationToken cancellationToken) =>
-			Services
-				.GetRequiredService<IMongoDbClientFactory>()
-				.GetCollection<Case>("cases")
-				.InsertOneAsync(item, cancellationToken: cancellationToken);
-
-		protected override void ConfigureWebHost(IWebHostBuilder builder)
-		{
-			builder.ConfigureServices(services =>
-			{
-				services.RemoveAll<ICasePersistence>();
-				services.RemoveAll<IMongoDbClientFactory>();
-				var clientFactory = new TestMongoDbClientFactory(_fixture.ConnectionString, _databaseName);
-				services.AddSingleton<IMongoDbClientFactory>(clientFactory);
-				services.AddSingleton<ICasePersistence>(sp => new CasePersistence(
-					clientFactory,
-					sp.GetRequiredService<ILoggerFactory>(),
-					sp.GetRequiredService<CaseRegistry>(),
-					new AuditEventService(clientFactory, TimeProvider.System)
-				));
-				services.UseCaseModuleConfigs();
-			});
-		}
-
-		protected override void ConfigureClient(HttpClient client)
-		{
-			base.ConfigureClient(client);
-			if (_includeClientId)
-			{
-				client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultHeaderName, "frontend");
-			}
-			if (_userId is not null)
-			{
-				client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultUserIdHeaderName, _userId);
-			}
-			if (_nation is not null)
-			{
-				client.DefaultRequestHeaders.Add(ClientIdDefaults.DefaultNationHeaderName, _nation);
-			}
-		}
-
-		protected override void Dispose(bool disposing)
-		{
-			if (disposing)
-			{
-				try
-				{
-					var clientFactory = Services.GetRequiredService<IMongoDbClientFactory>();
-					clientFactory.GetClient().DropDatabase(_databaseName);
-				}
-				catch
-				{
-					// Best-effort.
-				}
-			}
-			base.Dispose(disposing);
-		}
 	}
 }
