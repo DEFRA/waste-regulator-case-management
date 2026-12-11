@@ -28,7 +28,7 @@ public static class AwsWebIdentityAuthenticationExtensions
 				(options, config) =>
 				{
 					config.GetSection(AwsWebIdentityDefaults.SectionName).Bind(options);
-					options.OidcUrl = config[AwsWebIdentityDefaults.OidcUrlVariable];
+					options.OidcUrl = config[AwsWebIdentityDefaults.OidcUrlVariable]?.Trim();
 				}
 			)
 			// The binder copies an empty value (WebIdentityAuth__Audience=)

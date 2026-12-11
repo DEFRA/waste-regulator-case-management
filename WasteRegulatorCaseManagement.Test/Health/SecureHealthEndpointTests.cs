@@ -20,6 +20,7 @@ using MongoDB.Driver;
 using NSubstitute;
 using WasteRegulatorCaseManagement.Auth;
 using WasteRegulatorCaseManagement.Health;
+using WasteRegulatorCaseManagement.Test.Notifications;
 using WasteRegulatorCaseManagement.Test.TestSupport;
 using WasteRegulatorCaseManagement.Utils.Mongo;
 
@@ -38,6 +39,8 @@ public class SecureHealthEndpointTests
 	{
 		KeyId = "ec-key",
 	};
+
+	internal static SecurityKey EcKey => s_ecKey;
 
 	private static readonly RsaSecurityKey s_rsaKey = new(RSA.Create(2048)) { KeyId = "rsa-key" };
 
@@ -346,9 +349,9 @@ public class SecureHealthEndpointTests
 		response.StatusCode.Should().Be(HttpStatusCode.OK);
 	}
 
-	private static AuthenticationHeaderValue Bearer(string token) => new("Bearer", token);
+	internal static AuthenticationHeaderValue Bearer(string token) => new("Bearer", token);
 
-	private static string CreateToken(
+	internal static string CreateToken(
 		SecurityKey key,
 		string algorithm,
 		string issuer = Issuer,
@@ -462,25 +465,32 @@ public class SecureHealthEndpointTests
 		public void RequestRefresh() { }
 	}
 
-	private sealed class SecureHealthFactory(
+	internal sealed class SecureHealthFactory(
 		string? oidcUrl = OidcUrl,
 		string documentIssuer = Issuer,
 		string? audience = null,
 		IConfigurationManager<OpenIdConnectConfiguration>? configurationManager = null,
-		bool useRealSigningKeys = false
+		bool useRealSigningKeys = false,
+		bool oidcUrlFromEnvironment = false
 	) : WebApplicationFactory<Program>
 	{
 		protected override void ConfigureWebHost(IWebHostBuilder builder)
 		{
 			builder.ConfigureAppConfiguration(
 				(_, config) =>
-					config.AddInMemoryCollection(
-						new Dictionary<string, string?>
-						{
-							[AwsWebIdentityDefaults.OidcUrlVariable] = oidcUrl,
-							[$"{AwsWebIdentityDefaults.SectionName}:Audience"] = audience,
-						}
-					)
+				{
+					var settings = new Dictionary<string, string?>
+					{
+						[$"{AwsWebIdentityDefaults.SectionName}:Audience"] = audience,
+					};
+					// Left out, the value comes from the process environment.
+					if (!oidcUrlFromEnvironment)
+					{
+						settings[AwsWebIdentityDefaults.OidcUrlVariable] = oidcUrl;
+					}
+
+					config.AddInMemoryCollection(settings);
+				}
 			);
 
 			builder.ConfigureServices(services =>
@@ -530,6 +540,52 @@ public class SecureHealthEndpointTests
 				.Returns(new BsonDocument("ok", 1));
 			mongoFactory.GetClient().Returns(client);
 			return mongoFactory;
+		}
+	}
+}
+
+/// <summary>
+/// Reads <c>CDP_JWT_OIDC_URL</c> from the real process environment, as CDP
+/// supplies it, so runs in the env-var-mutation collection.
+/// </summary>
+[Collection(EnvVarMutationCollection.Name)]
+public class SecureHealthEndpointEnvironmentTests
+{
+	[Theory]
+	[InlineData("   ")]
+	[InlineData("    ")]
+	public async Task Returns_503_when_CDP_JWT_OIDC_URL_in_the_environment_is_only_whitespace(
+		string oidcUrl
+	)
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var previous = Environment.GetEnvironmentVariable(AwsWebIdentityDefaults.OidcUrlVariable);
+		try
+		{
+			Environment.SetEnvironmentVariable(AwsWebIdentityDefaults.OidcUrlVariable, oidcUrl);
+
+			await using var factory = new SecureHealthEndpointTests.SecureHealthFactory(
+				oidcUrlFromEnvironment: true
+			);
+			using var client = factory.CreateClient();
+			client.DefaultRequestHeaders.Authorization = SecureHealthEndpointTests.Bearer(
+				SecureHealthEndpointTests.CreateToken(SecureHealthEndpointTests.EcKey, "ES384")
+			);
+
+			var response = await client.GetAsync(SecureHealthEndpoints.Path, ct);
+			var options = factory
+				.Services.GetRequiredService<IOptions<AwsWebIdentityOptions>>()
+				.Value;
+
+			using var scope = new AssertionScope();
+			// Trimmed when bound, so whitespace is stored as empty.
+			options.OidcUrl.Should().BeEmpty();
+			options.IsConfigured.Should().BeFalse();
+			response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+		}
+		finally
+		{
+			Environment.SetEnvironmentVariable(AwsWebIdentityDefaults.OidcUrlVariable, previous);
 		}
 	}
 }
