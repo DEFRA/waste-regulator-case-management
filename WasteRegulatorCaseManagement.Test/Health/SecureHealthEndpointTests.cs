@@ -391,7 +391,7 @@ public class SecureHealthEndpointTests
 			"wrong-issuer" => CreateToken(
 				s_ecKey,
 				"ES384",
-				issuer: "https://other-account.tokens.sts.global.api.aws"
+				issuer: OtherIssuer
 			),
 			"expired" => CreateToken(
 				s_ecKey,
