@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -19,6 +20,7 @@ using MongoDB.Driver;
 using NSubstitute;
 using WasteRegulatorCaseManagement.Auth;
 using WasteRegulatorCaseManagement.Health;
+using WasteRegulatorCaseManagement.Test.Notifications;
 using WasteRegulatorCaseManagement.Test.TestSupport;
 using WasteRegulatorCaseManagement.Utils.Mongo;
 
@@ -27,6 +29,8 @@ namespace WasteRegulatorCaseManagement.Test.Health;
 public class SecureHealthEndpointTests
 {
 	private const string Issuer = "https://test-account.tokens.sts.global.api.aws";
+	private const string OtherIssuer = "https://other-account.tokens.sts.global.api.aws";
+	private const string OidcUrl = Issuer + "/.well-known/openid-configuration";
 	private const string Audience = "waste-packaging-regulators-fe";
 	private const string OtherAudience = "other-frontend";
 	private const string Subject = "arn:aws:iam::123456789012:role/cdp-caller";
@@ -35,6 +39,8 @@ public class SecureHealthEndpointTests
 	{
 		KeyId = "ec-key",
 	};
+
+	internal static SecurityKey EcKey => s_ecKey;
 
 	private static readonly RsaSecurityKey s_rsaKey = new(RSA.Create(2048)) { KeyId = "rsa-key" };
 
@@ -227,10 +233,10 @@ public class SecureHealthEndpointTests
 	[InlineData(null)]
 	[InlineData("")]
 	[InlineData("   ")]
-	public async Task Returns_503_when_issuer_is_not_configured(string? issuer)
+	public async Task Returns_503_when_the_oidc_url_is_not_configured(string? oidcUrl)
 	{
 		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new SecureHealthFactory(issuer: issuer);
+		await using var factory = new SecureHealthFactory(oidcUrl: oidcUrl);
 		using var client = factory.CreateClient();
 		client.DefaultRequestHeaders.Authorization = Bearer(CreateToken(s_ecKey, "ES384"));
 
@@ -243,12 +249,47 @@ public class SecureHealthEndpointTests
 	public async Task Returns_401_without_a_token_even_when_not_configured()
 	{
 		var ct = TestContext.Current.CancellationToken;
-		await using var factory = new SecureHealthFactory(issuer: null);
+		await using var factory = new SecureHealthFactory(oidcUrl: null);
 		using var client = factory.CreateClient();
 
 		var response = await client.GetAsync(SecureHealthEndpoints.Path, ct);
 
 		response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+	}
+
+	[Fact]
+	public async Task Fetches_the_discovery_document_from_the_oidc_url_as_given()
+	{
+		await using var factory = new SecureHealthFactory();
+
+		var jwt = factory
+			.Services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
+			.Get(AwsWebIdentityDefaults.AuthenticationScheme);
+
+		using var scope = new AssertionScope();
+		jwt.MetadataAddress.Should().Be(OidcUrl);
+		jwt.Authority.Should().BeNull();
+		jwt.TokenValidationParameters.ValidIssuer.Should().BeNull();
+	}
+
+	[Fact]
+	public async Task Accepts_only_the_issuer_the_discovery_document_names()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		await using var factory = new SecureHealthFactory(documentIssuer: OtherIssuer);
+		using var client = factory.CreateClient();
+
+		client.DefaultRequestHeaders.Authorization = Bearer(
+			CreateToken(s_ecKey, "ES384", issuer: OtherIssuer)
+		);
+		var documentIssuerResponse = await client.GetAsync(SecureHealthEndpoints.Path, ct);
+
+		client.DefaultRequestHeaders.Authorization = Bearer(CreateToken(s_ecKey, "ES384"));
+		var otherIssuerResponse = await client.GetAsync(SecureHealthEndpoints.Path, ct);
+
+		using var scope = new AssertionScope();
+		documentIssuerResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+		otherIssuerResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
 	}
 
 	[Theory]
@@ -271,7 +312,7 @@ public class SecureHealthEndpointTests
 		// Opt-in end-to-end check against real AWS: gets a token with
 		// AWSSDK.SecurityToken's GetWebIdentityToken using the ambient AWS
 		// credentials, and checks it against the real issuer's signing keys.
-		var issuer = Environment.GetEnvironmentVariable("WEB_IDENTITY_LIVE_TEST_ISSUER");
+		var oidcUrl = Environment.GetEnvironmentVariable("WEB_IDENTITY_LIVE_TEST_OIDC_URL");
 		var configuredAudience = Environment.GetEnvironmentVariable(
 			"WEB_IDENTITY_LIVE_TEST_AUDIENCE"
 		);
@@ -279,8 +320,8 @@ public class SecureHealthEndpointTests
 			? AwsWebIdentityDefaults.DefaultAudience
 			: configuredAudience;
 		Assert.SkipWhen(
-			string.IsNullOrWhiteSpace(issuer),
-			"Set WEB_IDENTITY_LIVE_TEST_ISSUER, with AWS credentials, to run. WEB_IDENTITY_LIVE_TEST_AUDIENCE is optional."
+			string.IsNullOrWhiteSpace(oidcUrl),
+			"Set WEB_IDENTITY_LIVE_TEST_OIDC_URL (the issuer's /.well-known/openid-configuration URL), with AWS credentials, to run. WEB_IDENTITY_LIVE_TEST_AUDIENCE is optional."
 		);
 
 		var ct = TestContext.Current.CancellationToken;
@@ -296,7 +337,7 @@ public class SecureHealthEndpointTests
 		);
 
 		await using var factory = new SecureHealthFactory(
-			issuer: issuer,
+			oidcUrl: oidcUrl,
 			audience: audience,
 			useRealSigningKeys: true
 		);
@@ -308,9 +349,9 @@ public class SecureHealthEndpointTests
 		response.StatusCode.Should().Be(HttpStatusCode.OK);
 	}
 
-	private static AuthenticationHeaderValue Bearer(string token) => new("Bearer", token);
+	internal static AuthenticationHeaderValue Bearer(string token) => new("Bearer", token);
 
-	private static string CreateToken(
+	internal static string CreateToken(
 		SecurityKey key,
 		string algorithm,
 		string issuer = Issuer,
@@ -350,7 +391,7 @@ public class SecureHealthEndpointTests
 			"wrong-issuer" => CreateToken(
 				s_ecKey,
 				"ES384",
-				issuer: "https://other-account.tokens.sts.global.api.aws"
+				issuer: OtherIssuer
 			),
 			"expired" => CreateToken(
 				s_ecKey,
@@ -424,24 +465,32 @@ public class SecureHealthEndpointTests
 		public void RequestRefresh() { }
 	}
 
-	private sealed class SecureHealthFactory(
-		string? issuer = Issuer,
+	internal sealed class SecureHealthFactory(
+		string? oidcUrl = OidcUrl,
+		string documentIssuer = Issuer,
 		string? audience = null,
 		IConfigurationManager<OpenIdConnectConfiguration>? configurationManager = null,
-		bool useRealSigningKeys = false
+		bool useRealSigningKeys = false,
+		bool oidcUrlFromEnvironment = false
 	) : WebApplicationFactory<Program>
 	{
 		protected override void ConfigureWebHost(IWebHostBuilder builder)
 		{
 			builder.ConfigureAppConfiguration(
 				(_, config) =>
-					config.AddInMemoryCollection(
-						new Dictionary<string, string?>
-						{
-							[$"{AwsWebIdentityDefaults.SectionName}:Issuer"] = issuer,
-							[$"{AwsWebIdentityDefaults.SectionName}:Audience"] = audience,
-						}
-					)
+				{
+					var settings = new Dictionary<string, string?>
+					{
+						[$"{AwsWebIdentityDefaults.SectionName}:Audience"] = audience,
+					};
+					// Left out, the value comes from the process environment.
+					if (!oidcUrlFromEnvironment)
+					{
+						settings[AwsWebIdentityDefaults.OidcUrlVariable] = oidcUrl;
+					}
+
+					config.AddInMemoryCollection(settings);
+				}
 			);
 
 			builder.ConfigureServices(services =>
@@ -460,7 +509,7 @@ public class SecureHealthEndpointTests
 				var manager =
 					configurationManager
 					?? new StaticConfigurationManager<OpenIdConnectConfiguration>(
-						SigningKeys(issuer)
+						SigningKeys(documentIssuer)
 					);
 				services.PostConfigure<JwtBearerOptions>(
 					AwsWebIdentityDefaults.AuthenticationScheme,
@@ -469,7 +518,7 @@ public class SecureHealthEndpointTests
 			});
 		}
 
-		private static OpenIdConnectConfiguration SigningKeys(string? issuer)
+		private static OpenIdConnectConfiguration SigningKeys(string issuer)
 		{
 			var configuration = new OpenIdConnectConfiguration { Issuer = issuer };
 			configuration.SigningKeys.Add(s_ecKey);
@@ -491,6 +540,52 @@ public class SecureHealthEndpointTests
 				.Returns(new BsonDocument("ok", 1));
 			mongoFactory.GetClient().Returns(client);
 			return mongoFactory;
+		}
+	}
+}
+
+/// <summary>
+/// Reads <c>CDP_JWT_OIDC_URL</c> from the real process environment, as CDP
+/// supplies it, so runs in the env-var-mutation collection.
+/// </summary>
+[Collection(EnvVarMutationCollection.Name)]
+public class SecureHealthEndpointEnvironmentTests
+{
+	[Theory]
+	[InlineData("   ")]
+	[InlineData("    ")]
+	public async Task Returns_503_when_CDP_JWT_OIDC_URL_in_the_environment_is_only_whitespace(
+		string oidcUrl
+	)
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var previous = Environment.GetEnvironmentVariable(AwsWebIdentityDefaults.OidcUrlVariable);
+		try
+		{
+			Environment.SetEnvironmentVariable(AwsWebIdentityDefaults.OidcUrlVariable, oidcUrl);
+
+			await using var factory = new SecureHealthEndpointTests.SecureHealthFactory(
+				oidcUrlFromEnvironment: true
+			);
+			using var client = factory.CreateClient();
+			client.DefaultRequestHeaders.Authorization = SecureHealthEndpointTests.Bearer(
+				SecureHealthEndpointTests.CreateToken(SecureHealthEndpointTests.EcKey, "ES384")
+			);
+
+			var response = await client.GetAsync(SecureHealthEndpoints.Path, ct);
+			var options = factory
+				.Services.GetRequiredService<IOptions<AwsWebIdentityOptions>>()
+				.Value;
+
+			using var scope = new AssertionScope();
+			// Trimmed when bound, so whitespace is stored as empty.
+			options.OidcUrl.Should().BeEmpty();
+			options.IsConfigured.Should().BeFalse();
+			response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+		}
+		finally
+		{
+			Environment.SetEnvironmentVariable(AwsWebIdentityDefaults.OidcUrlVariable, previous);
 		}
 	}
 }

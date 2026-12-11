@@ -9,6 +9,13 @@ public static class AwsWebIdentityDefaults
 	/// </summary>
 	public const string AuthenticationScheme = "AwsWebIdentity";
 
+	/// <summary>
+	/// Variable CDP sets to the OpenID discovery document URL
+	/// (<c>…/.well-known/openid-configuration</c>) of the STS token issuer
+	/// whose tokens the service accepts.
+	/// </summary>
+	public const string OidcUrlVariable = "CDP_JWT_OIDC_URL";
+
 	/// <summary>Configuration section holding <see cref="AwsWebIdentityOptions"/>.</summary>
 	public const string SectionName = "WebIdentityAuth";
 
