@@ -29,7 +29,7 @@ These are produced by the CDP portal at deploy time unless noted otherwise.
 | `TRUSTSTORE_*`             | CDP platform          | Loaded by `LoadCustomTrustStoreFromEnvironment`.            |
 | `Auth__ManagementFeClientId` | Service config  | The `clientId` (`x-cdp-client-id` value) that the regulator frontend is expected to assert. Defaults to `frontend`. Must be distinct from `Auth__CaseIntakeClientId` (see RA-345 below). |
 | `Auth__CaseIntakeClientId` | Service config  | The `clientId` that the Case Intake Processor is expected to assert, and the only client allowed to create cases. Defaults to `case-intake-processor`. Must be distinct from `Auth__ManagementFeClientId`; the service throws at first request if the two collide. |
-| `WebIdentityAuth__Issuer` | Service config | Token issuer URL of the AWS account whose callers use `GET /health/secure`, for example `https://<id>.tokens.sts.global.api.aws`. Must match the token's `iss` claim exactly. Required for that endpoint only: while it is unset, requests to it that carry a token get `503`. |
+| `CDP_JWT_OIDC_URL` | CDP platform | OpenID discovery document URL (`…/.well-known/openid-configuration`) of the AWS STS token issuer whose tokens `GET /health/secure` accepts. Used as given. The document's `issuer` is the only `iss` accepted, and its `jwks_uri` names the signing keys. Required for that endpoint only: while it is unset, requests to it that carry a token get `503`. |
 | `WebIdentityAuth__Audience` | Service config | Optional. The one audience accepted in a WebIdentity token's `aud` claim, compared exactly (case-sensitive, no trailing slash). Defaults to `waste-packaging-regulators-fe` when unset or blank. |
 | `ENVIRONMENT`              | CDP platform          | Platform environment name (`local`, `dev`, `test`, `perf-test`, `ext-test`, `prod`). Read by `CdpEnvironment.Read` for `NotifySendingPolicy` — see [Notify sending by environment](#notify-sending-by-environment) below. |
 | `NOTIFY_SENDEMAILS`        | Service config        | Optional. Overrides the environment-derived decision about whether email is really dispatched (`true`/`false`). A flat top-level key, matching `NOTIFY_API_KEY`'s convention. Leave unset in normal operation. |
@@ -137,6 +137,7 @@ the cdp-portal "Outbound proxy" form:
 - `api.notifications.service.gov.uk` — GOV.UK Notify (required when `NOTIFY_API_KEY` is set).
 - `sns.eu-west-2.amazonaws.com` — the analytics topic (required when analytics processing is enabled).
 - `sqs.eu-west-2.amazonaws.com` — only when SQS queues are added.
+- The host of `CDP_JWT_OIDC_URL` (`<id>.tokens.sts.global.api.aws`) — the discovery document and signing keys for `GET /health/secure`. Without it, requests to that endpoint that carry a token get `503`.
 
 ## Related
 

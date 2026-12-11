@@ -12,7 +12,9 @@ public static class AwsWebIdentityAuthenticationExtensions
 	/// scheme, which checks bearer tokens issued by AWS STS
 	/// <c>GetWebIdentityToken</c>. STS has no API to verify these tokens:
 	/// they are standard signed JWTs, verified against the keys at the
-	/// issuer's JWKS endpoint, found through its OpenID discovery document.
+	/// issuer's JWKS endpoint, found through the OpenID discovery document
+	/// that <c>CDP_JWT_OIDC_URL</c> names. The issuer is taken from that
+	/// document too.
 	/// </summary>
 	public static AuthenticationBuilder AddAwsWebIdentity(this AuthenticationBuilder builder)
 	{
@@ -23,7 +25,11 @@ public static class AwsWebIdentityAuthenticationExtensions
 		services
 			.AddOptions<AwsWebIdentityOptions>()
 			.Configure<IConfiguration>(
-				(options, config) => config.GetSection(AwsWebIdentityDefaults.SectionName).Bind(options)
+				(options, config) =>
+				{
+					config.GetSection(AwsWebIdentityDefaults.SectionName).Bind(options);
+					options.OidcUrl = config[AwsWebIdentityDefaults.OidcUrlVariable];
+				}
 			)
 			// The binder copies an empty value (WebIdentityAuth__Audience=)
 			// over the default; treat it as not set.
@@ -54,14 +60,13 @@ public static class AwsWebIdentityAuthenticationExtensions
 
 		if (webIdentity.IsConfigured)
 		{
-			// The signing keys are found from the issuer's
-			// /.well-known/openid-configuration.
-			jwt.Authority = webIdentity.Issuer;
+			jwt.MetadataAddress = webIdentity.OidcUrl!;
 		}
 
+		// No ValidIssuer: with none set, the only issuer accepted is the
+		// one the discovery document names.
 		jwt.TokenValidationParameters = new TokenValidationParameters
 		{
-			ValidIssuer = webIdentity.Issuer,
 			ValidAudience = webIdentity.Audience,
 			ValidateIssuer = true,
 			ValidateAudience = true,

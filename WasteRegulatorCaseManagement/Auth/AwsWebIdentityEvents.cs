@@ -42,8 +42,8 @@ public sealed class AwsWebIdentityEvents(
 		if (!settings.CurrentValue.IsConfigured)
 		{
 			logger.LogCritical(
-				"AWS WebIdentity authentication is not configured: set Issuer in {Section}. Rejecting request to {Path} with 503.",
-				AwsWebIdentityDefaults.SectionName,
+				"AWS WebIdentity authentication is not configured: set {Variable}. Rejecting request to {Path} with 503.",
+				AwsWebIdentityDefaults.OidcUrlVariable,
 				context.Request.Path
 			);
 			Fail(context, Outcome.Unavailable, "AWS WebIdentity authentication is not configured");
@@ -71,8 +71,8 @@ public sealed class AwsWebIdentityEvents(
 		{
 			logger.LogError(
 				ex,
-				"AWS WebIdentity signing keys could not be fetched for issuer {Issuer}. Rejecting request to {Path} with 503.",
-				settings.CurrentValue.Issuer,
+				"AWS WebIdentity signing keys could not be fetched from {OidcUrl}. Rejecting request to {Path} with 503.",
+				settings.CurrentValue.OidcUrl,
 				context.Request.Path
 			);
 			Fail(context, Outcome.Unavailable, "AWS WebIdentity signing keys are not available");
