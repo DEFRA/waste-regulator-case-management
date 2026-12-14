@@ -323,6 +323,15 @@ public sealed class CaseService : ICaseService
 			return transitionFailure;
 		}
 
+		// Only the assignee can decide; checked after the action is validated.
+		if (!string.Equals(caseRecord.AssignedToId, ResolveActorUserId(user), StringComparison.Ordinal))
+		{
+			return CaseActionResult.Failure(
+				CaseActionFailureCode.NotAssignedToCaller,
+				$"Case {caseId} is not assigned to the caller; only its assignee can apply actions."
+			);
+		}
+
 		var previousState = caseRecord.StateId;
 		var now = _timeProvider.GetUtcNow().UtcDateTime;
 		ApplyTransition(caseRecord, template, transition, decision, actorName, user, now);

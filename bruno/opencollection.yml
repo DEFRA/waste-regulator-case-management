@@ -75,6 +75,8 @@ docs:
     ## Running the collection
 
     Run the requests in order. `Submit case` creates a case and saves its id as `caseId`, which the requests after it use.
+
+    Only the case's assignee can cancel it, so `Bulk assign cases` runs just before `Cancel case` and assigns the case to `userId` again after `Unassign case`.
   type: text/markdown
 bundled: false
 extensions:

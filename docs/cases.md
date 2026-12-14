@@ -38,9 +38,9 @@ are mounted by `MapCaseFrameworkEndpoints()`:
 | Method | Route | Description |
 | --- | --- | --- |
 | `POST` | `/cases` | Submit a new case. Body: `{ "caseType", "sourceSystemId", "completionEvent", "nation", "orgId", "producerType"?, "displayData"? }` — see below. The `caseType` must be a case type in `caseModuleConfig`; the server stamps the case with the type's `InitialState`, the caller's CDP client id and a server-side timestamp. Returns `201 Created` with `Location: /cases/{id}`; a `sourceSystemId` that already has a case of that `caseType` returns that case with `200 OK` and `X-Idempotent-Replay: true`. |
-| `GET` | `/cases/{id}` | Fetch a single case by id, projected with the actions the engine will currently allow. |
+| `GET` | `/cases/{id}` | Fetch a single case by id, projected with the actions its current state allows (`availableActions`). They do not depend on the caller: only the case's assignee can apply them. |
 | `GET` | `/cases` | List persisted cases (with the same projection), newest first, with filter / search / pagination per RA-93. Query string parameters: `caseType` (repeatable), `stateId` (repeatable), `search` (matched against the start of the case id), `page` (1-based, default 1), `pageSize` (default 20, capped at 100). Returns a paged envelope: `{ items, totalCount, page, pageSize }`. |
-| `POST` | `/cases/{id}/actions/{actionId}` | Invoke a named action declared by the type's transitions, with an optional body `{ "decision": { field: string }, "actorName", "actorEmail" }` (see below). `409` if the case is in a terminal state; `400` for unknown actions, transitions whose from-state does not match, and a decision missing a field the transition requires. |
+| `POST` | `/cases/{id}/actions/{actionId}` | Invoke a named action declared by the type's transitions, with an optional body `{ "decision": { field: string }, "actorName", "actorEmail" }` (see below). `409` if the case is in a terminal state, or is not assigned to the caller (title `Not assigned to caller`); `400` for unknown actions, transitions whose from-state does not match, and a decision missing a field the transition requires. |
 
 All three endpoints require authentication via the CDP client id
 header (`x-cdp-client-id`) per RA-89/RA-85b.
@@ -210,6 +210,12 @@ with `caseType`) to pick the correct detail template for the case.
 Cases can be assigned to a user. Any caseworker in the case's nation can
 assign or re-assign it to any user, and can unassign it; authorization
 beyond nation is the frontend's responsibility (see ADR-0005).
+
+Only the assignee can apply an action to a case, so two caseworkers cannot
+decide the same one. Anyone else gets `409` with the title `Not assigned to
+caller`, and the case is unchanged. The check runs after the action itself is
+validated, so an unknown action, a concluded case or a missing decision
+field still gets its own answer.
 
 The assignee's id and name come from the caller, which holds the
 caseworker list. This service does not check them against the Accounts

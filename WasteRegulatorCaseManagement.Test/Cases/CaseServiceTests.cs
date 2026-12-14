@@ -101,6 +101,9 @@ public class CaseServiceTests : IAsyncDisposable
 
 	private static ClaimsPrincipal User() => TestCaseworkerClaims.Principal();
 
+	private static void AssignToCaller(Case caseRecord) =>
+		caseRecord.AssignedToId = TestCaseworkerClaims.UserId;
+
 	private static ClaimsPrincipal UserWithoutActorId() =>
 		new(
 			new ClaimsIdentity(
@@ -139,7 +142,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var type = BuildType(
 			transitions: [new CaseTransition("approve", "Approve", "submitted", "approved")]
 		);
-		var caseRecord = await SeedAsync();
+		var caseRecord = await SeedAsync(configure: AssignToCaller);
 
 		var result = await BuildService(type)
 			.ApplyActionAsync(
@@ -163,7 +166,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var type = BuildType(
 			transitions: [new CaseTransition("approve", "Approve", "submitted", "approved")]
 		);
-		var caseRecord = await SeedAsync();
+		var caseRecord = await SeedAsync(configure: AssignToCaller);
 
 		var result = await BuildService(type)
 			.ApplyActionAsync(
@@ -187,7 +190,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var type = BuildType(
 			transitions: [new CaseTransition("withdraw", "Withdraw", "submitted", "rejected")]
 		);
-		var caseRecord = await SeedAsync();
+		var caseRecord = await SeedAsync(configure: AssignToCaller);
 
 		var result = await BuildService(type)
 			.ApplyActionAsync(
@@ -241,6 +244,56 @@ public class CaseServiceTests : IAsyncDisposable
 		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.UnknownAction });
 	}
 
+	[Theory]
+	[InlineData(null)]
+	[InlineData("someone-else")]
+	public async Task ApplyAction_is_refused_unless_the_case_is_assigned_to_the_caller(string? assigneeId)
+	{
+		var type = BuildType(
+			transitions: [new CaseTransition("approve", "Approve", "submitted", "approved")]
+		);
+		var caseRecord = await SeedAsync(configure: c => c.AssignedToId = assigneeId);
+
+		var result = await BuildService(type)
+			.ApplyActionAsync(caseRecord.Id, "approve", decision: null, actorName: TestCaseworkerClaims.UserName, actorEmail: TestCaseworkerClaims.UserEmail, User(), TestContext.Current.CancellationToken);
+
+		using var scope = new AssertionScope();
+		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.NotAssignedToCaller });
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Should().BeEquivalentTo(new { StateId = "submitted", IsTerminal = false, AssignedToId = assigneeId, Version = 0 });
+		fetched.Timeline.Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task ApplyAction_is_applied_when_the_case_is_assigned_to_the_caller()
+	{
+		var type = BuildType(
+			transitions: [new CaseTransition("approve", "Approve", "submitted", "approved")]
+		);
+		var caseRecord = await SeedAsync(configure: AssignToCaller);
+
+		var result = await BuildService(type)
+			.ApplyActionAsync(caseRecord.Id, "approve", decision: null, actorName: TestCaseworkerClaims.UserName, actorEmail: TestCaseworkerClaims.UserEmail, User(), TestContext.Current.CancellationToken);
+
+		using var scope = new AssertionScope();
+		result.IsSuccess.Should().BeTrue();
+		(await GetAsync(caseRecord.Id)).Should().BeEquivalentTo(new { StateId = "approved", IsTerminal = true, Version = 1 });
+	}
+
+	[Fact]
+	public async Task ApplyAction_reports_an_invalid_action_before_checking_the_assignee()
+	{
+		var type = BuildType(
+			transitions: [new CaseTransition("approve", "Approve", "submitted", "approved")]
+		);
+		var caseRecord = await SeedAsync(stateId: "approved", configure: c => c.AssignedToId = "someone-else");
+
+		var result = await BuildService(type)
+			.ApplyActionAsync(caseRecord.Id, "approve", decision: null, actorName: TestCaseworkerClaims.UserName, actorEmail: TestCaseworkerClaims.UserEmail, User(), TestContext.Current.CancellationToken);
+
+		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.TerminalState });
+	}
+
 	// RA-351: an action id can be declared on more than one state (e.g.
 	// `sla-extend` self-loops on both `assessment-in-progress` and `queried`).
 	// ApplyActionAsync must resolve to the transition whose FromStateId matches
@@ -266,7 +319,7 @@ public class CaseServiceTests : IAsyncDisposable
 				new CaseTransition("ping", "Ping", "state-b", "state-b"),
 			]
 		);
-		var caseRecord = await SeedAsync(stateId: "state-b");
+		var caseRecord = await SeedAsync(stateId: "state-b", configure: AssignToCaller);
 
 		var result = await BuildService(type)
 			.ApplyActionAsync(caseRecord.Id, "ping", decision: null, actorName: TestCaseworkerClaims.UserName, actorEmail: TestCaseworkerClaims.UserEmail, User(), TestContext.Current.CancellationToken);
@@ -311,7 +364,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var type = BuildType(
 			transitions: [new CaseTransition("approve", "Approve", "submitted", "approved")]
 		);
-		var caseRecord = await SeedAsync();
+		var caseRecord = await SeedAsync(configure: AssignToCaller);
 		var racingService = BuildRacingService(type, caseRecord.Id);
 
 		var result = await racingService.ApplyActionAsync(
@@ -342,7 +395,7 @@ public class CaseServiceTests : IAsyncDisposable
 			States = [new CaseState("submitted", "Submitted"), new CaseState("approved", "Approved", IsTerminal: true)],
 			Transitions = [new CaseTransition("approve", "Approve", "submitted", "approved")],
 		};
-		var caseRecord = await SeedAsync();
+		var caseRecord = await SeedAsync(configure: AssignToCaller);
 		var raced = false;
 		var racingOnce = new RacingPersistence(
 			_persistence,
@@ -1188,7 +1241,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var type = BuildType(
 			transitions: [new CaseTransition("withdraw", "Withdraw", "submitted", "rejected")]
 		);
-		var caseRecord = await SeedAsync();
+		var caseRecord = await SeedAsync(configure: c => c.AssignedToId = "alice-1");
 
 		await BuildService(type)
 			.ApplyActionAsync(

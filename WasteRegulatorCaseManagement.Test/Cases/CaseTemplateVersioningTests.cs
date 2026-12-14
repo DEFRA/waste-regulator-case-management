@@ -107,7 +107,8 @@ public class CaseTemplateVersioningTests
 			SubmittedAt = Now,
 			LastModifiedAt = Now,
 			TemplateSnapshot = snapshot,
-			TemplateVersion = snapshot.TemplateVersion
+			TemplateVersion = snapshot.TemplateVersion,
+			AssignedToId = TestCaseworkerClaims.UserId
 		};
 		_persistence.GetByIdAsync(caseRecord.Id, Arg.Any<CancellationToken>()).Returns(caseRecord);
 

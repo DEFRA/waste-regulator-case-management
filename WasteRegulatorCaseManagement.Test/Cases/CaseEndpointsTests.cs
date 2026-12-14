@@ -784,6 +784,7 @@ public class CaseEndpointsTests
 		await using var factory = NewFactory();
 		using var client = factory.CreateClient();
 		var caseId = await SubmitCSoCCaseAsync(client, "csoc-2024-eng-00126", cancellationToken);
+		await factory.AssignInStoreAsync(caseId, TestCaseworkerClaims.UserId, cancellationToken);
 
 		// Act
 		var response = await client.PostAsJsonAsync(
@@ -812,6 +813,7 @@ public class CaseEndpointsTests
 		await using var factory = NewFactory(userId: "alice-1");
 		using var client = factory.CreateClient();
 		var caseId = await SubmitCSoCCaseAsync(client, "csoc-2024-eng-00129", cancellationToken);
+		await factory.AssignInStoreAsync(caseId, "alice-1", cancellationToken);
 
 		// Act
 		await client.PostAsJsonAsync(
@@ -853,6 +855,37 @@ public class CaseEndpointsTests
 		);
 	}
 
+	[Theory]
+	[InlineData(null)]
+	[InlineData("someone-else")]
+	public async Task Action_by_a_caller_the_case_is_not_assigned_to_returns_409_and_leaves_the_case_submitted(string? assigneeId)
+	{
+		// Arrange
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var caseId = await SubmitCSoCCaseAsync(client, Ulid.NewUlid().ToString(), cancellationToken);
+		if (assigneeId is not null)
+		{
+			await factory.AssignInStoreAsync(caseId, assigneeId, cancellationToken);
+		}
+
+		// Act
+		var response = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/actions/accept",
+			new { actorName = "Casey Worker", actorEmail = "caseworker@regulator.example" },
+			cancellationToken
+		);
+
+		// Assert
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+		var problem = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken));
+		problem.Title.Should().Be("Not assigned to caller");
+		TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(caseId, cancellationToken))
+			.Should().BeEquivalentTo(new { StateId = "SUBMITTED", IsTerminal = false, Version = 0 });
+	}
+
 	[Fact]
 	public async Task Accept_is_applied_without_a_decision()
 	{
@@ -861,6 +894,7 @@ public class CaseEndpointsTests
 		await using var factory = NewFactory();
 		using var client = factory.CreateClient();
 		var caseId = await SubmitCSoCCaseAsync(client, "csoc-2024-eng-00127", cancellationToken);
+		await factory.AssignInStoreAsync(caseId, TestCaseworkerClaims.UserId, cancellationToken);
 
 		// Act
 		var response = await client.PostAsJsonAsync(
@@ -907,6 +941,7 @@ public class CaseEndpointsTests
 		await using var factory = NewFactory();
 		using var client = factory.CreateClient();
 		var caseId = await SubmitCSoCCaseAsync(client, Ulid.NewUlid().ToString(), cancellationToken);
+		await factory.AssignInStoreAsync(caseId, TestCaseworkerClaims.UserId, cancellationToken);
 
 		// Act
 		var response = await client.PostAsJsonAsync($"/cases/{caseId}/actions/accept", new { actorName = "Casey Worker", actorEmail = "caseworker@regulator.example" }, cancellationToken);
@@ -924,6 +959,7 @@ public class CaseEndpointsTests
 		await using var factory = NewFactory(userId: "ae5cf737-333a-4af0-8d91-18f7768ceb96");
 		using var client = factory.CreateClient();
 		var caseId = await SubmitCSoCCaseAsync(client, "csoc-2024-eng-00130", cancellationToken);
+		await factory.AssignInStoreAsync(caseId, "ae5cf737-333a-4af0-8d91-18f7768ceb96", cancellationToken);
 
 		var response = await client.PostAsJsonAsync(
 			$"/cases/{caseId}/actions/accept",
@@ -953,6 +989,7 @@ public class CaseEndpointsTests
 		await using var factory = NewFactory();
 		using var client = factory.CreateClient();
 		var caseId = await SubmitCSoCCaseAsync(client, "csoc-2024-eng-00136", cancellationToken);
+		await factory.AssignInStoreAsync(caseId, TestCaseworkerClaims.UserId, cancellationToken);
 
 		var response = await client.PostAsJsonAsync(
 			$"/cases/{caseId}/actions/accept",
@@ -998,6 +1035,7 @@ public class CaseEndpointsTests
 		await using var factory = NewFactory();
 		using var client = factory.CreateClient();
 		var caseId = await SubmitCSoCCaseAsync(client, "csoc-2024-eng-00131", cancellationToken);
+		await factory.AssignInStoreAsync(caseId, TestCaseworkerClaims.UserId, cancellationToken);
 
 		await client.PostAsJsonAsync(
 			$"/cases/{caseId}/actions/cancel",
@@ -1017,6 +1055,7 @@ public class CaseEndpointsTests
 		await using var factory = NewFactory();
 		using var client = factory.CreateClient();
 		var caseId = await SubmitCSoCCaseAsync(client, "csoc-2024-eng-00132", cancellationToken);
+		await factory.AssignInStoreAsync(caseId, TestCaseworkerClaims.UserId, cancellationToken);
 
 		var response = await client.PostAsJsonAsync(
 			$"/cases/{caseId}/actions/accept",
@@ -1036,6 +1075,7 @@ public class CaseEndpointsTests
 		await using var factory = NewFactory();
 		using var client = factory.CreateClient();
 		var caseId = await SubmitCSoCCaseAsync(client, "csoc-2024-eng-00135", cancellationToken);
+		await factory.AssignInStoreAsync(caseId, TestCaseworkerClaims.UserId, cancellationToken);
 
 		var response = await client.PostAsJsonAsync(
 			$"/cases/{caseId}/actions/accept",
@@ -2495,6 +2535,20 @@ public class CaseEndpointsTests
 				.GetRequiredService<IMongoDbClientFactory>()
 				.GetCollection<Case>("cases")
 				.InsertOneAsync(item, cancellationToken: cancellationToken);
+
+		/// <summary>
+		/// Assigns a case straight in the store, leaving its version, timeline
+		/// and audit events as they were, so a test can act as the assignee.
+		/// </summary>
+		public Task<UpdateResult> AssignInStoreAsync(string caseId, string userId, CancellationToken cancellationToken) =>
+			Services
+				.GetRequiredService<IMongoDbClientFactory>()
+				.GetCollection<Case>("cases")
+				.UpdateOneAsync(
+					Builders<Case>.Filter.Eq(c => c.Id, caseId),
+					Builders<Case>.Update.Set(c => c.AssignedToId, userId),
+					cancellationToken: cancellationToken
+				);
 
 		public async Task<List<Case>> AllItemsAsync(CancellationToken cancellationToken)
 		{
