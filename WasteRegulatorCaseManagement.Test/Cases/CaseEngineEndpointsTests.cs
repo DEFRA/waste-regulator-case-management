@@ -48,7 +48,8 @@ public class CaseEngineEndpointsTests
 			Id = caseId,
 			CaseType = CaseType,
 			StateId = "submitted",
-			SubmittedBy = "test-client"
+			SubmittedBy = "test-client",
+			AssignedToId = TestCaseworkerClaims.UserId
 		}, cancellationToken);
 
 		var response = await client.PostAsJsonAsync(
@@ -78,7 +79,8 @@ public class CaseEngineEndpointsTests
 			Id = caseId,
 			CaseType = CaseType,
 			StateId = "submitted",
-			SubmittedBy = "test-client"
+			SubmittedBy = "test-client",
+			AssignedToId = TestCaseworkerClaims.UserId
 		}, cancellationToken);
 
 		var response = await client.PostAsJsonAsync(

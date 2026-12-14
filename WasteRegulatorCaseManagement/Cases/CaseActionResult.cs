@@ -60,6 +60,12 @@ public enum CaseActionFailureCode
 	/// this claim we 401 the request rather than persist a placeholder.
 	/// </summary>
 	MissingActorIdentity,
+
+	/// <summary>
+	/// The case is not assigned to the caller: only its assignee can apply
+	/// an action to it.
+	/// </summary>
+	NotAssignedToCaller,
 }
 
 /// <summary>

@@ -106,7 +106,8 @@ public static class CaseEndpoints
 					+ "`cancel` and its `reason`, needs them in `decision`. When the new state concludes the case, "
 					+ "the case moves to its new state immediately and a completion event is written to the outbox for "
 					+ "async delivery to the source system. If the action is invalid, the case keeps its state and the response "
-					+ "is 502. A concluded case returns 409."
+					+ "is 502. A concluded case returns 409. Only the caseworker the case is assigned to can apply "
+					+ "an action: anyone else gets 409 with the title `Not assigned to caller`."
 			)
 			.ProducesProblem(StatusCodes.Status400BadRequest)
 			.ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -671,6 +672,11 @@ public static class CaseEndpoints
 			CaseActionFailureCode.TerminalState
 			or CaseActionFailureCode.ConcurrencyConflict => TypedResults.Problem(
 				title: "Action not allowed",
+				detail: message,
+				statusCode: StatusCodes.Status409Conflict
+			),
+			CaseActionFailureCode.NotAssignedToCaller => TypedResults.Problem(
+				title: "Not assigned to caller",
 				detail: message,
 				statusCode: StatusCodes.Status409Conflict
 			),
