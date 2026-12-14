@@ -2540,7 +2540,7 @@ public class CaseEndpointsTests
 		/// Assigns a case straight in the store, leaving its version, timeline
 		/// and audit events as they were, so a test can act as the assignee.
 		/// </summary>
-		public Task AssignInStoreAsync(string caseId, string userId, CancellationToken cancellationToken) =>
+		public Task<UpdateResult> AssignInStoreAsync(string caseId, string userId, CancellationToken cancellationToken) =>
 			Services
 				.GetRequiredService<IMongoDbClientFactory>()
 				.GetCollection<Case>("cases")
