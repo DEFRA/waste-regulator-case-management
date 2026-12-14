@@ -275,6 +275,7 @@ public class CaseServiceTests : IAsyncDisposable
 		var result = await BuildService(type)
 			.ApplyActionAsync(caseRecord.Id, "approve", decision: null, actorName: TestCaseworkerClaims.UserName, actorEmail: TestCaseworkerClaims.UserEmail, User(), TestContext.Current.CancellationToken);
 
+		using var scope = new AssertionScope();
 		result.IsSuccess.Should().BeTrue();
 		(await GetAsync(caseRecord.Id)).Should().BeEquivalentTo(new { StateId = "approved", IsTerminal = true, Version = 1 });
 	}

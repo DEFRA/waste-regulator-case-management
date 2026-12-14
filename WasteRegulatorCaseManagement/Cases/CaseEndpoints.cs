@@ -476,7 +476,7 @@ public static class CaseEndpoints
 		Results<Ok<CaseResponse>, NotFound, ProblemHttpResult>
 	> ApplyAction(
 		[FromRoute, Description("Case id.")] string id,
-		[FromRoute, Description("The action to apply, one of the case's `availableActions`, such as `accept`.")] string actionId,
+		[FromRoute, Description("The action to apply, one of the case's `availableActions`, such as `accept`. Only the case's assignee can apply it.")] string actionId,
 		CaseActionRequest? body,
 		HttpContext httpContext,
 		[FromServices] ICaseService engine,

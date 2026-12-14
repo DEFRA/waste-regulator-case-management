@@ -56,7 +56,7 @@ public sealed record CaseResponse(
 	[property: Description("Fields the caseworker dashboard shows for the case, by name.")]
 	IReadOnlyDictionary<string, CaseDisplayField> DisplayData,
 
-	[property: Description("Actions the case's current state allows.")]
+	[property: Description("Actions the case's current state allows, whoever the caller is. Only the case's assignee can apply them.")]
 	IReadOnlyCollection<CaseTransition> AvailableActions,
 
 	[property: Description("Decision fields recorded by the action that concluded the case, such as `reason`.")]
