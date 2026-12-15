@@ -75,7 +75,13 @@ public sealed record CaseResponse(
 	string? AssignedBy = null,
 
 	[property: Description("Everything that has happened to the case, newest first.")]
-	IReadOnlyCollection<CaseTimelineEntryResponse>? Timeline = null
+	IReadOnlyCollection<CaseTimelineEntryResponse>? Timeline = null,
+
+	[property: Description("User id of the caseworker whose action completed the case. A completed case is no longer assigned.")]
+	string? CompletedById = null,
+
+	[property: Description("Name of the caseworker whose action completed the case.")]
+	string? CompletedByName = null
 );
 
 [Description("Completion event template stored on the case at intake.")]

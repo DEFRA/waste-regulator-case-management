@@ -488,6 +488,20 @@ public sealed class CaseService : ICaseService
 		caseRecord.StateId = transition.ToStateId;
 		caseRecord.IsTerminal = TerminalStates.Find(template, transition.ToStateId) is not null;
 		caseRecord.LastModifiedAt = now;
+		if (caseRecord.IsTerminal)
+		{
+			// A completed case is no longer assigned; it keeps who completed it.
+			// The caller is the assignee, so their assigned name stands in for a
+			// missing actor name.
+			caseRecord.CompletedById = ResolveActorUserId(user);
+			caseRecord.CompletedByName = actorName ?? caseRecord.AssignedToName;
+			details["previousAssigneeId"] = caseRecord.AssignedToId;
+			details["previousAssigneeName"] = caseRecord.AssignedToName;
+			caseRecord.AssignedToId = null;
+			caseRecord.AssignedToName = null;
+			caseRecord.AssignedAt = null;
+			caseRecord.AssignedBy = null;
+		}
 		if (decision is { Count: > 0 })
 		{
 			caseRecord.Decision = new Dictionary<string, string>(decision);

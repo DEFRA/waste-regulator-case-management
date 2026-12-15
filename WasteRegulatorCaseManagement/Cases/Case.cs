@@ -76,6 +76,15 @@ public sealed class Case
 	public string? AssignedBy { get; set; }
 
 	/// <summary>
+	/// Identifier of the user whose action completed the case; <c>null</c>
+	/// until it completes. A completed case is no longer assigned to anyone.
+	/// </summary>
+	public string? CompletedById { get; set; }
+
+	/// <summary>Name of the user whose action completed the case; <c>null</c> until it completes.</summary>
+	public string? CompletedByName { get; set; }
+
+	/// <summary>
 	/// Frozen copy of the type's template (states,
 	/// transitions and version) captured at submission time. Used by the
 	/// engine in preference to the live <see cref="CaseModuleConfig"/> so that

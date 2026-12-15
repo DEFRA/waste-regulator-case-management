@@ -94,5 +94,11 @@ public sealed record CaseListItemResponse(
 	DateTime? AssignedAt = null,
 
 	[property: Description("User id of the caseworker who last changed the assignment.")]
-	string? AssignedBy = null
+	string? AssignedBy = null,
+
+	[property: Description("User id of the caseworker whose action completed the case. A completed case is no longer assigned.")]
+	string? CompletedById = null,
+
+	[property: Description("Name of the caseworker whose action completed the case.")]
+	string? CompletedByName = null
 );

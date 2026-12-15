@@ -910,6 +910,41 @@ public class CaseEndpointsTests
 		body.Decision.Should().BeNull();
 	}
 
+	[Fact]
+	public async Task Accepted_case_is_returned_unassigned_with_who_completed_it()
+	{
+		// Arrange
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var caseId = await SubmitCSoCCaseAsync(client, Ulid.NewUlid().ToString(), cancellationToken);
+		await factory.AssignInStoreAsync(caseId, TestCaseworkerClaims.UserId, cancellationToken);
+
+		// Act
+		var response = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/actions/accept",
+			new { actorName = "Casey Worker", actorEmail = "caseworker@regulator.example" },
+			cancellationToken
+		);
+
+		// Assert
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.OK);
+		var expected = new
+		{
+			Id = caseId,
+			AssignedToId = (string?)null,
+			AssignedToName = (string?)null,
+			CompletedById = TestCaseworkerClaims.UserId,
+			CompletedByName = "Casey Worker",
+		};
+		TestAsserts.NotNull(await client.GetFromJsonAsync<CaseResponse>($"/cases/{caseId}", cancellationToken))
+			.Should().BeEquivalentTo(expected);
+		TestAsserts.NotNull(await client.GetFromJsonAsync<CaseListResponse>("/cases?isTerminal=true", cancellationToken))
+			.Items.Should().ContainSingle(i => i.Id == caseId)
+			.Which.Should().BeEquivalentTo(expected);
+	}
+
 	[Theory]
 	[InlineData("[]")]
 	[InlineData("""{ "decision": "Submitted in error." }""")]

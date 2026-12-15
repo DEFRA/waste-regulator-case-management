@@ -260,7 +260,7 @@ public class CaseServiceTests : IAsyncDisposable
 		using var scope = new AssertionScope();
 		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.NotAssignedToCaller });
 		var fetched = await GetAsync(caseRecord.Id);
-		fetched.Should().BeEquivalentTo(new { StateId = "submitted", IsTerminal = false, AssignedToId = assigneeId, Version = 0 });
+		fetched.Should().BeEquivalentTo(new { StateId = "submitted", IsTerminal = false, AssignedToId = assigneeId, CompletedById = (string?)null, Version = 0 });
 		fetched.Timeline.Should().BeEmpty();
 	}
 
@@ -292,6 +292,127 @@ public class CaseServiceTests : IAsyncDisposable
 			.ApplyActionAsync(caseRecord.Id, "approve", decision: null, actorName: TestCaseworkerClaims.UserName, actorEmail: TestCaseworkerClaims.UserEmail, User(), TestContext.Current.CancellationToken);
 
 		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.TerminalState });
+	}
+
+	[Fact]
+	public async Task ApplyAction_that_completes_the_case_unassigns_it_and_records_who_completed_it()
+	{
+		var type = BuildType(
+			transitions: [new CaseTransition("approve", "Approve", "submitted", "approved")]
+		);
+		var caseRecord = await SeedAsync(configure: c =>
+		{
+			AssignToCaller(c);
+			c.AssignedToName = TestCaseworkerClaims.UserName;
+			c.AssignedAt = InitialNow;
+			c.AssignedBy = "team-lead";
+		});
+
+		var result = await BuildService(type)
+			.ApplyActionAsync(caseRecord.Id, "approve", decision: null, actorName: TestCaseworkerClaims.UserName, actorEmail: TestCaseworkerClaims.UserEmail, User(), TestContext.Current.CancellationToken);
+
+		using var scope = new AssertionScope();
+		result.IsSuccess.Should().BeTrue();
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Should().BeEquivalentTo(new
+		{
+			StateId = "approved",
+			IsTerminal = true,
+			AssignedToId = (string?)null,
+			AssignedToName = (string?)null,
+			AssignedAt = (DateTime?)null,
+			AssignedBy = (string?)null,
+			CompletedById = TestCaseworkerClaims.UserId,
+			CompletedByName = TestCaseworkerClaims.UserName,
+		});
+		fetched.Timeline.Should().ContainSingle()
+			.Which.Should().BeEquivalentTo(new
+			{
+				Action = "state-changed",
+				Details = new Dictionary<string, string?>
+				{
+					["actionId"] = "approve",
+					["actionDisplayName"] = "Approve",
+					["fromStateId"] = "submitted",
+					["toStateId"] = "approved",
+					["previousAssigneeId"] = TestCaseworkerClaims.UserId,
+					["previousAssigneeName"] = TestCaseworkerClaims.UserName,
+				},
+			});
+	}
+
+	[Fact]
+	public async Task ApplyAction_that_completes_the_case_without_an_actor_name_keeps_the_assignee_name()
+	{
+		// Only a completion event that does not name the actor lets this
+		// action through without an actor name.
+		var type = BuildType(
+			transitions: [new CaseTransition("approve", "Approve", "submitted", "approved")]
+		);
+		var caseRecord = new Case
+		{
+			SourceSystemId = Ulid.NewUlid().ToString(),
+			CompletionEvent = new CompletionEventSpec
+			{
+				EventType = CaseTestCompletionEvent.DefaultEventType,
+				PayloadTemplate = BsonDocument.Parse("""{ "userId": "{{actor.id}}" }"""),
+			},
+			Nation = "ENGLAND",
+			OrgId = "test-org",
+			CaseType = CaseType,
+			StateId = "submitted",
+			SubmittedAt = InitialNow,
+			LastModifiedAt = InitialNow,
+			AssignedToId = TestCaseworkerClaims.UserId,
+			AssignedToName = TestCaseworkerClaims.UserName,
+		};
+		await _clientFactory.GetCollection<Case>("cases").InsertOneAsync(caseRecord, cancellationToken: TestContext.Current.CancellationToken);
+
+		var result = await BuildService(type)
+			.ApplyActionAsync(caseRecord.Id, "approve", decision: null, actorName: null, actorEmail: TestCaseworkerClaims.UserEmail, User(), TestContext.Current.CancellationToken);
+
+		using var scope = new AssertionScope();
+		result.IsSuccess.Should().BeTrue();
+		(await GetAsync(caseRecord.Id)).Should().BeEquivalentTo(new
+		{
+			AssignedToName = (string?)null,
+			CompletedById = TestCaseworkerClaims.UserId,
+			CompletedByName = TestCaseworkerClaims.UserName,
+		});
+	}
+
+	[Fact]
+	public async Task ApplyAction_that_does_not_complete_the_case_keeps_its_assignee()
+	{
+		var stateA = new CaseState("state-a", "State A");
+		var type = TestCaseType.Create(
+			CaseType,
+			"Test type",
+			initialState: stateA,
+			states: [stateA],
+			transitions: [new CaseTransition("ping", "Ping", "state-a", "state-a")]
+		);
+		var caseRecord = await SeedAsync(stateId: "state-a", configure: c =>
+		{
+			AssignToCaller(c);
+			c.AssignedToName = TestCaseworkerClaims.UserName;
+		});
+
+		var result = await BuildService(type)
+			.ApplyActionAsync(caseRecord.Id, "ping", decision: null, actorName: TestCaseworkerClaims.UserName, actorEmail: TestCaseworkerClaims.UserEmail, User(), TestContext.Current.CancellationToken);
+
+		using var scope = new AssertionScope();
+		result.IsSuccess.Should().BeTrue();
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Should().BeEquivalentTo(new
+		{
+			AssignedToId = TestCaseworkerClaims.UserId,
+			AssignedToName = TestCaseworkerClaims.UserName,
+			CompletedById = (string?)null,
+			CompletedByName = (string?)null,
+		});
+		fetched.Timeline.Should().ContainSingle()
+			.Which.Details.Should().NotContainKey("previousAssigneeId");
 	}
 
 	// RA-351: an action id can be declared on more than one state (e.g.
@@ -1267,6 +1388,8 @@ public class CaseServiceTests : IAsyncDisposable
 						["actionDisplayName"] = "Withdraw",
 						["fromStateId"] = "submitted",
 						["toStateId"] = "rejected",
+						["previousAssigneeId"] = "alice-1",
+						["previousAssigneeName"] = null,
 					},
 					PerformedById = "alice-1",
 					PerformedAt = TickedNow,
