@@ -81,7 +81,10 @@ public sealed record CaseResponse(
 	string? CompletedById = null,
 
 	[property: Description("Name of the caseworker whose action completed the case.")]
-	string? CompletedByName = null
+	string? CompletedByName = null,
+
+	[property: Description("When the case completed (UTC).")]
+	DateTime? CompletedAt = null
 );
 
 [Description("Completion event template stored on the case at intake.")]

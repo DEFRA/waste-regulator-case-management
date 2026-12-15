@@ -100,5 +100,8 @@ public sealed record CaseListItemResponse(
 	string? CompletedById = null,
 
 	[property: Description("Name of the caseworker whose action completed the case.")]
-	string? CompletedByName = null
+	string? CompletedByName = null,
+
+	[property: Description("When the case completed (UTC).")]
+	DateTime? CompletedAt = null
 );

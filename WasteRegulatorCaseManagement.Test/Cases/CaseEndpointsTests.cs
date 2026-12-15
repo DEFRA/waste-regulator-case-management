@@ -938,11 +938,20 @@ public class CaseEndpointsTests
 			CompletedById = TestCaseworkerClaims.UserId,
 			CompletedByName = "Casey Worker",
 		};
-		TestAsserts.NotNull(await client.GetFromJsonAsync<CaseResponse>($"/cases/{caseId}", cancellationToken))
-			.Should().BeEquivalentTo(expected);
+		var detail = TestAsserts.NotNull(await client.GetFromJsonAsync<CaseResponse>($"/cases/{caseId}", cancellationToken));
+		detail.Should().BeEquivalentTo(expected);
+		detail.CompletedAt.Should().NotBeNull();
 		TestAsserts.NotNull(await client.GetFromJsonAsync<CaseListResponse>("/cases?isTerminal=true", cancellationToken))
 			.Items.Should().ContainSingle(i => i.Id == caseId)
-			.Which.Should().BeEquivalentTo(expected);
+			.Which.Should().BeEquivalentTo(new
+			{
+				expected.Id,
+				expected.AssignedToId,
+				expected.AssignedToName,
+				expected.CompletedById,
+				expected.CompletedByName,
+				detail.CompletedAt,
+			});
 	}
 
 	[Theory]

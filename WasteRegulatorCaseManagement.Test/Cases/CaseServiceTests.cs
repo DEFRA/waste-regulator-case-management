@@ -324,6 +324,7 @@ public class CaseServiceTests : IAsyncDisposable
 			AssignedBy = (string?)null,
 			CompletedById = TestCaseworkerClaims.UserId,
 			CompletedByName = TestCaseworkerClaims.UserName,
+			CompletedAt = (DateTime?)TickedNow,
 		});
 		fetched.Timeline.Should().ContainSingle()
 			.Which.Should().BeEquivalentTo(new
@@ -410,6 +411,7 @@ public class CaseServiceTests : IAsyncDisposable
 			AssignedToName = TestCaseworkerClaims.UserName,
 			CompletedById = (string?)null,
 			CompletedByName = (string?)null,
+			CompletedAt = (DateTime?)null,
 		});
 		fetched.Timeline.Should().ContainSingle()
 			.Which.Details.Should().NotContainKey("previousAssigneeId");

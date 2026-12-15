@@ -84,6 +84,9 @@ public sealed class Case
 	/// <summary>Name of the user whose action completed the case; <c>null</c> until it completes.</summary>
 	public string? CompletedByName { get; set; }
 
+	/// <summary>UTC timestamp the case completed; <c>null</c> until it completes.</summary>
+	public DateTime? CompletedAt { get; set; }
+
 	/// <summary>
 	/// Frozen copy of the type's template (states,
 	/// transitions and version) captured at submission time. Used by the

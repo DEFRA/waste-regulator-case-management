@@ -495,6 +495,7 @@ public sealed class CaseService : ICaseService
 			// missing actor name.
 			caseRecord.CompletedById = ResolveActorUserId(user);
 			caseRecord.CompletedByName = actorName ?? caseRecord.AssignedToName;
+			caseRecord.CompletedAt = now;
 			details["previousAssigneeId"] = caseRecord.AssignedToId;
 			details["previousAssigneeName"] = caseRecord.AssignedToName;
 			caseRecord.AssignedToId = null;
