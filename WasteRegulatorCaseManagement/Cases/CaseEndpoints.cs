@@ -282,26 +282,9 @@ public static class CaseEndpoints
 
 		var intake = intakeOrNull
 			?? throw new InvalidOperationException("Intake was validated but not assigned.");
-		if (
-			intake.InitialStateId is { } initialStateId
-			&& !type.States.Any(s => string.Equals(s.Id, initialStateId, StringComparison.Ordinal))
-		)
+		if (IntakeStateError(intake, type, caseType) is { } stateError)
 		{
-			return BadRequest(
-				InvalidRequestTitle,
-				$"'initialState' must be a state of case type '{caseType}'."
-			);
-		}
-
-		var startsClosed = intake.InitialStateId is { } startStateId
-			? type.States.Single(s => string.Equals(s.Id, startStateId, StringComparison.Ordinal)).IsTerminal
-			: type.InitialState.IsTerminal;
-		if (!startsClosed && (intake.ClosedById is not null || intake.ClosedByName is not null || intake.ClosedAt is not null))
-		{
-			return BadRequest(
-				InvalidRequestTitle,
-				"'closedById', 'closedByName' and 'closedAt' are only accepted for a case that starts in a terminal state."
-			);
+			return BadRequest(InvalidRequestTitle, stateError);
 		}
 
 		var submittedBy =
@@ -398,6 +381,23 @@ public static class CaseEndpoints
 			return TypedResults.Ok(response);
 		}
 		return TypedResults.CreatedAtRoute(response, "GetCaseById", new { id = caseRecord.Id });
+	}
+
+	// The bulk-load fields that depend on the case type: the starting state must
+	// be one of its states, and closure details need a terminal starting state.
+	private static string? IntakeStateError(CaseIntake intake, CaseModuleConfig type, string caseType)
+	{
+		var startState = intake.InitialStateId is { } initialStateId
+			? type.States.FirstOrDefault(s => string.Equals(s.Id, initialStateId, StringComparison.Ordinal))
+			: type.InitialState;
+		if (startState is null)
+		{
+			return $"'initialState' must be a state of case type '{caseType}'.";
+		}
+		var hasClosure = intake.ClosedById is not null || intake.ClosedByName is not null || intake.ClosedAt is not null;
+		return hasClosure && !startState.IsTerminal
+			? "'closedById', 'closedByName' and 'closedAt' are only accepted for a case that starts in a terminal state."
+			: null;
 	}
 
 	private static ProblemHttpResult NationRequired() =>
