@@ -75,7 +75,16 @@ public sealed record CaseResponse(
 	string? AssignedBy = null,
 
 	[property: Description("Everything that has happened to the case, newest first.")]
-	IReadOnlyCollection<CaseTimelineEntryResponse>? Timeline = null
+	IReadOnlyCollection<CaseTimelineEntryResponse>? Timeline = null,
+
+	[property: Description("User id of the caseworker whose action closed the case. A closed case is no longer assigned.")]
+	string? ClosedById = null,
+
+	[property: Description("Name of the caseworker whose action closed the case.")]
+	string? ClosedByName = null,
+
+	[property: Description("When the case was closed (UTC).")]
+	DateTime? ClosedAt = null
 );
 
 [Description("Completion event template stored on the case at intake.")]
