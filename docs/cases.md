@@ -39,7 +39,7 @@ are mounted by `MapCaseFrameworkEndpoints()`:
 | --- | --- | --- |
 | `POST` | `/cases` | Submit a new case. Body: `{ "caseType", "sourceSystemId", "completionEvent", "nation", "orgId", "producerType"?, "displayData"? }` — see below. The `caseType` must be a case type in `caseModuleConfig`; the server stamps the case with the type's `InitialState`, the caller's CDP client id and a server-side timestamp. Returns `201 Created` with `Location: /cases/{id}`; a `sourceSystemId` that already has a case of that `caseType` returns that case with `200 OK` and `X-Idempotent-Replay: true`. |
 | `GET` | `/cases/{id}` | Fetch a single case by id, projected with the actions its current state allows (`availableActions`). They do not depend on the caller: only the case's assignee can apply them. |
-| `GET` | `/cases` | List persisted cases (with the same projection), newest first, with filter / search / pagination per RA-93. Query string parameters: `caseType` (repeatable), `stateId` (repeatable), `search` (matched against the start of the case id), `page` (1-based, default 1), `pageSize` (default 20, capped at 100). Returns a paged envelope: `{ items, totalCount, page, pageSize }`. |
+| `GET` | `/cases` | List persisted cases (with the same projection), newest first, with filter / search / pagination per RA-93. Query string parameters: `caseType` (repeatable), `stateId` (repeatable), `search` (matched against the start of the case id), `sort` and `dir` (see [Sorting the list](#sorting-the-list)), `page` (1-based, default 1), `pageSize` (default 20, capped at 100). Returns a paged envelope: `{ items, totalCount, page, pageSize }`. |
 | `POST` | `/cases/{id}/actions/{actionId}` | Invoke a named action declared by the type's transitions, with an optional body `{ "decision": { field: string }, "actorName", "actorEmail" }` (see below). `409` if the case is in a terminal state, or is not assigned to the caller (title `Not assigned to caller`); `400` for unknown actions, transitions whose from-state does not match, and a decision missing a field the transition requires. |
 
 All three endpoints require authentication via the CDP client id
@@ -260,6 +260,24 @@ The Mongo collection has an `assigneeAndSubmitted` index for the common
 | `isTerminal=true` | only concluded cases (`false`: only open ones) |
 
 If both are supplied, the list holds the cases assigned to that user or to no one.
+
+### Sorting the list
+
+`GET /cases` is newest submitted first unless `sort` says otherwise:
+
+| `sort` | Orders by | Default `dir` |
+| --- | --- | --- |
+| `name` | `displayData.organisationName.value`, ignoring case | `asc` |
+| `date` | `submittedAt` | `desc` |
+| `status` | the case type's states, in the order the case type declares them | `asc` |
+| `assignee` | `assignedToName`, ignoring case | `asc` |
+
+`dir` is `asc` or `desc`. Both parameters ignore case and surrounding spaces.
+Any other value is rejected with `400 Bad Request` naming the accepted values.
+Under `name` and `assignee`, cases with no value (missing or empty) come last
+in either direction. Under every sort but `date`, ties are broken oldest
+submitted first, then by id, whatever `dir` is: `dir` reverses only the main
+sort. Ties under `date` are broken by id. Either way paging is stable.
 
 ### Endpoints
 

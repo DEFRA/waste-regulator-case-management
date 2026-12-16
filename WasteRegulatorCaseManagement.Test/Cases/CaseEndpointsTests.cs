@@ -1631,6 +1631,43 @@ public class CaseEndpointsTests
 		factory.Recording.LastQuery.Should().BeNull();
 	}
 
+	[Theory]
+	[InlineData("sort=submitted", "'sort' must be one of 'name', 'date', 'status', 'assignee'.")]
+	[InlineData("sort=name&dir=ascending", "'dir' must be one of 'asc', 'desc'.")]
+	[InlineData("dir=up", "'dir' must be one of 'asc', 'desc'.")]
+	public async Task Get_list_rejects_an_unknown_sort_or_direction_with_400(string queryString, string expectedDetail)
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+
+		var response = await client.GetAsync($"/cases?{queryString}", cancellationToken);
+
+		var problem = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken));
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+		problem.Should().BeEquivalentTo(new { Title = "Invalid sort", Detail = expectedDetail });
+		factory.Recording.LastQuery.Should().BeNull();
+	}
+
+	[Theory]
+	[InlineData("name", "asc", false)]
+	[InlineData("Date", "DESC", true)]
+	[InlineData("assignee", null, null)]
+	public async Task Get_list_passes_sort_and_direction_to_persistence(string sort, string? dir, bool? expectedDescending)
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+
+		var url = dir is null ? $"/cases?sort={sort}" : $"/cases?sort={sort}&dir={dir}";
+		var response = await client.GetAsync(url, cancellationToken);
+
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.OK);
+		factory.Recording.LastQuery.Should().BeEquivalentTo(new { Sort = sort, SortDescending = expectedDescending });
+	}
+
 	[Fact]
 	public async Task Get_returns_paginated_envelope_for_all_persisted_cases()
 	{

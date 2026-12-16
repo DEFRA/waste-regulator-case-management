@@ -4,27 +4,83 @@ namespace WasteRegulatorCaseManagement.Cases;
 
 /// <summary>
 /// Translates the <c>?sort=</c> / <c>?dir=</c> query params into the MongoDB
-/// aggregation stages that reorder the case list (RA-324). Kept as a
-/// pure, side-effect-free helper so the tricky bit — the status workflow
-/// ranking — can be unit-tested without a database.
+/// stages that reorder the case list (RA-324). Kept as a pure,
+/// side-effect-free helper so the stages can be unit-tested without a
+/// database.
 ///
 /// <para>
 /// <b>Status</b> cannot be expressed as a plain field sort: it sorts by
 /// workflow progression, not alphabetically, so state ids are mapped to a rank
 /// via <c>$switch</c>.
 /// </para>
+/// <para>
+/// <b>Name</b> and <b>assignee</b> sort on text ignoring case, with cases that
+/// have no value last in either direction, so both need computed fields.
+/// </para>
+/// <para>
+/// <b>Date</b> is a plain sort on <c>submittedAt</c> and needs no computed
+/// field, so it can run as a plain find that uses the submitted indexes.
+/// </para>
+/// <para>
+/// Every other sort breaks ties oldest submitted first, whatever the
+/// direction: <c>?dir=</c> reverses only the main sort.
+/// </para>
 /// </summary>
 internal static class CaseSort
 {
 	internal const string StatusToken = "status";
+	internal const string NameToken = "name";
+	internal const string DateToken = "date";
+	internal const string AssigneeToken = "assignee";
+
+	internal const string AscendingDirection = "asc";
+	internal const string DescendingDirection = "desc";
+
+	/// <summary>Every value <c>?sort=</c> accepts, ignoring case.</summary>
+	internal static readonly IReadOnlyList<string> Tokens =
+		[NameToken, DateToken, StatusToken, AssigneeToken];
+
+	/// <summary>Every value <c>?dir=</c> accepts, ignoring case.</summary>
+	internal static readonly IReadOnlyList<string> Directions =
+		[AscendingDirection, DescendingDirection];
+
+	// The stored fields the text sorts read.
+	internal const string OrganisationNamePath = "displayData.organisationName.value";
+	internal const string AssigneeNamePath = "assignedToName";
 
 	// Computed fields injected by an $addFields stage, removed ($unset)
 	// before the aggregation result is deserialised to Case.
 	internal const string RankField = "_sortRank";
+	internal const string TextKeyField = "_sortKey";
+	internal const string MissingField = "_sortMissing";
 
 	/// <summary>Every computed field name this helper can inject; always $unset before deserialising.</summary>
 	internal static readonly IReadOnlyList<string> ComputedFields =
-		[RankField];
+		[RankField, TextKeyField, MissingField];
+
+	/// <summary>The trimmed, lower-cased token, or <c>null</c> when blank.</summary>
+	internal static string? Normalise(string? value) =>
+		string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant();
+
+	/// <summary>Whether <paramref name="sortToken"/> is blank or one of <see cref="Tokens"/>.</summary>
+	internal static bool IsValidToken(string? sortToken) =>
+		Normalise(sortToken) is not { } token || Tokens.Contains(token);
+
+	/// <summary>Whether <paramref name="dir"/> is blank or one of <see cref="Directions"/>.</summary>
+	internal static bool IsValidDirection(string? dir) =>
+		Normalise(dir) is not { } direction || Directions.Contains(direction);
+
+	/// <summary>
+	/// <c>desc</c> → <c>true</c>, <c>asc</c> → <c>false</c>, blank or anything
+	/// else → <c>null</c>, so the sort applies its own default direction.
+	/// </summary>
+	internal static bool? Descending(string? dir) =>
+		Normalise(dir) switch
+		{
+			DescendingDirection => true,
+			AscendingDirection => false,
+			_ => null,
+		};
 
 	// Rank assigned to any state id the registry does not know about, so
 	// unexpected states sort last under a Status sort rather than colliding
@@ -63,9 +119,12 @@ internal static class CaseSort
 	/// for the requested <c>sort</c> token, or <c>null</c> when the token is
 	/// blank or unrecognised — in which case the caller keeps the default
 	/// newest-submitted-first Find path, so the default ordering can never
-	/// regress. <paramref name="descendingOverride"/> is the optional
+	/// regress. A <c>null</c> <c>$addFields</c> means the <c>$sort</c> reads
+	/// only stored fields. <paramref name="descendingOverride"/> is the optional
 	/// <c>?dir=</c> value; when <c>null</c> each column applies its natural
-	/// default direction.
+	/// default direction: ascending for name, status and assignee, newest
+	/// first for date. Ties under every sort but date are broken oldest
+	/// submitted first, whatever the direction.
 	/// </summary>
 	internal static (BsonDocument? AddFields, BsonDocument Sort)? BuildStages(
 		string? sortToken,
@@ -74,11 +133,50 @@ internal static class CaseSort
 	{
 		ArgumentNullException.ThrowIfNull(statusRank);
 
-		return sortToken?.Trim().ToLowerInvariant() switch
+		return Normalise(sortToken) switch
 		{
 			StatusToken => BuildStatusStages(descendingOverride, statusRank),
+			NameToken => BuildTextStages(OrganisationNamePath, descendingOverride),
+			AssigneeToken => BuildTextStages(AssigneeNamePath, descendingOverride),
+			DateToken => BuildDateStages(descendingOverride),
 			_ => null
 		};
+	}
+
+	private static (BsonDocument?, BsonDocument) BuildDateStages(bool? descendingOverride)
+	{
+		// Default = newest first, matching the unsorted list.
+		var dir = descendingOverride == false ? 1 : -1;
+		var sort = new BsonDocument
+		{
+			{ "submittedAt", dir },
+			{ "_id", 1 }
+		};
+		return (null, sort);
+	}
+
+	private static (BsonDocument?, BsonDocument) BuildTextStages(
+		string path, bool? descendingOverride)
+	{
+		// Default = A to Z.
+		var dir = descendingOverride == true ? -1 : 1;
+		var field = "$" + path;
+		// A missing, non-string or empty value counts as missing, flagged 1
+		// so it sorts after every case with a value whichever way the text
+		// sorts. $toLower of a missing value is "", so the key itself never
+		// needs guarding.
+		var hasValue = new BsonDocument("$and", new BsonArray
+		{
+			new BsonDocument("$eq", new BsonArray { new BsonDocument("$type", field), "string" }),
+			new BsonDocument("$ne", new BsonArray { field, "" })
+		});
+		var addFields = new BsonDocument
+		{
+			{ MissingField, new BsonDocument("$cond", new BsonArray { hasValue, 0, 1 }) },
+			{ TextKeyField, new BsonDocument("$toLower", field) }
+		};
+		var sort = new BsonDocument { { MissingField, 1 } }.AddRange(StableSort(TextKeyField, dir));
+		return (addFields, sort);
 	}
 
 	private static (BsonDocument?, BsonDocument) BuildStatusStages(
@@ -109,12 +207,13 @@ internal static class CaseSort
 
 	/// <summary>
 	/// A sort on <paramref name="primaryField"/> made deterministic by breaking
-	/// ties on newest-submitted then <c>_id</c>, so paging is stable.
+	/// ties on oldest-submitted then <c>_id</c>, so paging is stable. The
+	/// tie-break ignores <paramref name="direction"/>: it is always oldest first.
 	/// </summary>
 	private static BsonDocument StableSort(string primaryField, int direction) => new()
 	{
 		{ primaryField, direction },
-		{ "submittedAt", -1 },
+		{ "submittedAt", 1 },
 		{ "_id", 1 }
 	};
 }

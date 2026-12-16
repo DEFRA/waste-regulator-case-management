@@ -439,6 +439,15 @@ public static class CaseEndpoints
 			return NationRequired();
 		}
 
+		if (CaseQueryBinding.SortError(request) is { } sortError)
+		{
+			return TypedResults.Problem(
+				title: "Invalid sort",
+				detail: sortError,
+				statusCode: StatusCodes.Status400BadRequest
+			);
+		}
+
 		var query = CaseQueryBinding.FromRequest(request) with
 		{
 			Nation = nation,

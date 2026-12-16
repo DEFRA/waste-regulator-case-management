@@ -45,7 +45,10 @@ public class CaseQueryBindingTests
 	}
 
 	[Theory]
+	[InlineData("name")]
+	[InlineData("date")]
 	[InlineData("status")]
+	[InlineData("assignee")]
 	public void SortTokenIsBound(string token)
 	{
 		var query = CaseQueryBinding.FromRequest(new CaseListRequest { Sort = token });
@@ -56,9 +59,9 @@ public class CaseQueryBindingTests
 	[Theory]
 	[InlineData("desc", true)]
 	[InlineData("DESC", true)]
-	[InlineData("descending", true)]
+	[InlineData(" desc ", true)]
 	[InlineData("asc", false)]
-	[InlineData("ascending", false)]
+	[InlineData("Asc", false)]
 	public void SortDirectionIsParsed(string dir, bool expectedDescending)
 	{
 		var query = CaseQueryBinding.FromRequest(new CaseListRequest { Dir = dir });
@@ -67,10 +70,9 @@ public class CaseQueryBindingTests
 	}
 
 	[Theory]
-	[InlineData("sideways")]
 	[InlineData("")]
 	[InlineData("   ")]
-	public void UnrecognisedOrBlankSortDirectionIsNull(string dir)
+	public void BlankSortDirectionIsNull(string dir)
 	{
 		var query = CaseQueryBinding.FromRequest(new CaseListRequest { Dir = dir });
 
@@ -84,5 +86,33 @@ public class CaseQueryBindingTests
 
 		query.Sort.Should().BeNull();
 		query.SortDescending.Should().BeNull();
+	}
+
+	[Fact]
+	public void KnownSortAndDirectionHaveNoError()
+	{
+		CaseQueryBinding.SortError(new CaseListRequest { Sort = "Name", Dir = "DESC" }).Should().BeNull();
+	}
+
+	[Fact]
+	public void MissingSortAndDirectionHaveNoError()
+	{
+		CaseQueryBinding.SortError(s_noFilters).Should().BeNull();
+	}
+
+	[Fact]
+	public void UnknownSortNamesTheAcceptedValues()
+	{
+		CaseQueryBinding.SortError(new CaseListRequest { Sort = "submitted" })
+			.Should().Be("'sort' must be one of 'name', 'date', 'status', 'assignee'.");
+	}
+
+	[Theory]
+	[InlineData("ascending")]
+	[InlineData("sideways")]
+	public void UnknownDirectionNamesTheAcceptedValues(string dir)
+	{
+		CaseQueryBinding.SortError(new CaseListRequest { Dir = dir })
+			.Should().Be("'dir' must be one of 'asc', 'desc'.");
 	}
 }
