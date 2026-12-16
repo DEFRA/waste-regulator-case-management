@@ -699,6 +699,111 @@ public class CaseEndpointsTests
 	}
 
 	[Fact]
+	public async Task Post_records_the_closure_details_of_a_case_loaded_in_a_closed_state()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory(
+			states: [new CaseState("submitted", "Submitted"), new CaseState("accepted", "Accepted", IsTerminal: true)]
+		);
+		using var client = factory.CreateClient();
+
+		var response = await client.PostAsJsonAsync(
+			"/cases",
+			new
+			{
+				caseType = CaseType,
+				sourceSystemId = Ulid.NewUlid().ToString(),
+				completionEvent = CaseTestCompletionEvent.WireBody,
+				nation = "ENGLAND",
+				orgId = "test-org",
+				initialState = "accepted",
+				closedById = "user-1",
+				closedByName = "Sam Patel",
+				closedAt = "2025-03-10T09:15:00Z",
+			},
+			cancellationToken
+		);
+
+		response.StatusCode.Should().Be(HttpStatusCode.Created);
+		var body = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<CaseResponse>(cancellationToken));
+		body.Should().BeEquivalentTo(new
+		{
+			StateId = "accepted",
+			ClosedById = "user-1",
+			ClosedByName = "Sam Patel",
+			ClosedAt = (DateTime?)new DateTime(2025, 3, 10, 9, 15, 0, DateTimeKind.Utc),
+		});
+	}
+
+	[Fact]
+	public async Task Post_loads_a_closed_case_with_missing_closure_details_left_empty()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory(
+			states: [new CaseState("submitted", "Submitted"), new CaseState("accepted", "Accepted", IsTerminal: true)]
+		);
+		using var client = factory.CreateClient();
+
+		var response = await client.PostAsJsonAsync(
+			"/cases",
+			new
+			{
+				caseType = CaseType,
+				sourceSystemId = Ulid.NewUlid().ToString(),
+				completionEvent = CaseTestCompletionEvent.WireBody,
+				nation = "ENGLAND",
+				orgId = "test-org",
+				initialState = "accepted",
+				closedAt = "2025-03-10T09:15:00Z",
+			},
+			cancellationToken
+		);
+
+		response.StatusCode.Should().Be(HttpStatusCode.Created);
+		var body = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<CaseResponse>(cancellationToken));
+		body.Should().BeEquivalentTo(new
+		{
+			ClosedById = (string?)null,
+			ClosedByName = (string?)null,
+			ClosedAt = (DateTime?)new DateTime(2025, 3, 10, 9, 15, 0, DateTimeKind.Utc),
+		});
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData("submitted")]
+	public async Task Post_refuses_closure_details_for_a_case_that_starts_open(string? initialState)
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory(
+			states: [new CaseState("submitted", "Submitted"), new CaseState("accepted", "Accepted", IsTerminal: true)]
+		);
+		using var client = factory.CreateClient();
+		var sourceSystemId = Ulid.NewUlid().ToString();
+
+		var response = await client.PostAsJsonAsync(
+			"/cases",
+			new
+			{
+				caseType = CaseType,
+				sourceSystemId,
+				completionEvent = CaseTestCompletionEvent.WireBody,
+				nation = "ENGLAND",
+				orgId = "test-org",
+				initialState,
+				closedByName = "Sam Patel",
+			},
+			cancellationToken
+		);
+
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+		var problem = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken));
+		problem.Detail.Should().Be("'closedById', 'closedByName' and 'closedAt' are only accepted for a case that starts in a terminal state.");
+		(await factory.AllItemsAsync(cancellationToken)).Should().NotContain(c => c.SourceSystemId == sourceSystemId);
+	}
+
+	[Fact]
 	public async Task Post_returns_problem_when_the_initial_state_is_not_a_state_of_the_case_type()
 	{
 		var cancellationToken = TestContext.Current.CancellationToken;

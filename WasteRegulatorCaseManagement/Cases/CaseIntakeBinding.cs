@@ -75,6 +75,14 @@ internal static class CaseIntakeBinding
 			return initialStateError;
 		}
 
+		var closedById = request.ClosedById;
+		var closedByName = request.ClosedByName;
+		if ((NormaliseOptional(ref closedById, "closedById", CaseService.MaxAssigneeIdLength)
+			?? NormaliseOptional(ref closedByName, "closedByName", CaseService.MaxActorNameLength)) is { } closedByError)
+		{
+			return closedByError;
+		}
+
 		intake = new CaseIntake(
 			request.SourceSystemId.Trim(),
 			new CompletionEventSpec
@@ -87,9 +95,19 @@ internal static class CaseIntakeBinding
 			request.ProducerType,
 			displayData,
 			request.InitialState?.Trim(),
-			request.CreatedAt is { } createdAt ? AsUtc(createdAt) : null
+			request.CreatedAt is { } createdAt ? AsUtc(createdAt) : null,
+			closedById,
+			closedByName,
+			request.ClosedAt is { } closedAt ? AsUtc(closedAt) : null
 		);
 		return null;
+	}
+
+	// Trims an optional field, counts a blank one as missing and checks its length.
+	private static string? NormaliseOptional(ref string? value, string name, int maxLength)
+	{
+		value = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+		return value?.Length > maxLength ? $"'{name}' must be {maxLength} characters or fewer." : null;
 	}
 
 	private static string? RequireValue(string? value, string name) =>

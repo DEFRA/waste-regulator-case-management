@@ -6,7 +6,8 @@ namespace WasteRegulatorCaseManagement.Cases;
 /// <see cref="InitialStateId"/> and <see cref="CreatedAt"/> are only for
 /// loading submissions that predate this service: they override the type's
 /// initial state and the submission time so already-decided cases arrive
-/// decided and keep their original queue order.
+/// decided and keep their original queue order. The closure details record
+/// who closed such a case and when, in the source system.
 /// </summary>
 public sealed record CaseIntake(
 	string SourceSystemId,
@@ -16,5 +17,8 @@ public sealed record CaseIntake(
 	string? ProducerType,
 	IReadOnlyDictionary<string, CaseDisplayField> DisplayData,
 	string? InitialStateId = null,
-	DateTime? CreatedAt = null
+	DateTime? CreatedAt = null,
+	string? ClosedById = null,
+	string? ClosedByName = null,
+	DateTime? ClosedAt = null
 );

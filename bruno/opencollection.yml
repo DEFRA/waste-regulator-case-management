@@ -77,6 +77,8 @@ docs:
     Run the requests in order. `Submit case` creates a case and saves its id as `caseId`, which the requests after it use.
 
     Only the case's assignee can cancel it, so `Bulk assign cases` runs just before `Cancel case` and assigns the case to `userId` again after `Unassign case`.
+
+    `Submit closed case (bulk load)` shows how the bulk load creates a case that was already decided: it starts in `ACCEPTED` with its original submission time and who closed it and when. It does not change `caseId`.
   type: text/markdown
 bundled: false
 extensions:
