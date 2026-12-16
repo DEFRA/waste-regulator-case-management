@@ -75,15 +75,12 @@ internal static class CaseIntakeBinding
 			return initialStateError;
 		}
 
-		var closedById = Optional(request.ClosedById);
-		if (closedById?.Length > CaseService.MaxAssigneeIdLength)
+		var closedById = request.ClosedById;
+		var closedByName = request.ClosedByName;
+		if ((NormaliseOptional(ref closedById, "closedById", CaseService.MaxAssigneeIdLength)
+			?? NormaliseOptional(ref closedByName, "closedByName", CaseService.MaxActorNameLength)) is { } closedByError)
 		{
-			return $"'closedById' must be {CaseService.MaxAssigneeIdLength} characters or fewer.";
-		}
-		var closedByName = Optional(request.ClosedByName);
-		if (closedByName?.Length > CaseService.MaxActorNameLength)
-		{
-			return $"'closedByName' must be {CaseService.MaxActorNameLength} characters or fewer.";
+			return closedByError;
 		}
 
 		intake = new CaseIntake(
@@ -106,9 +103,12 @@ internal static class CaseIntakeBinding
 		return null;
 	}
 
-	// A blank value counts as missing.
-	private static string? Optional(string? value) =>
-		string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+	// Trims an optional field, counts a blank one as missing and checks its length.
+	private static string? NormaliseOptional(ref string? value, string name, int maxLength)
+	{
+		value = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+		return value?.Length > maxLength ? $"'{name}' must be {maxLength} characters or fewer." : null;
+	}
 
 	private static string? RequireValue(string? value, string name) =>
 		string.IsNullOrWhiteSpace(value) ? $"'{name}' is required and must be a non-empty string." : null;
