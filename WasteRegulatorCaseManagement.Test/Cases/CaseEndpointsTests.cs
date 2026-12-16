@@ -911,7 +911,7 @@ public class CaseEndpointsTests
 	}
 
 	[Fact]
-	public async Task Accepted_case_is_returned_unassigned_with_who_completed_it()
+	public async Task Accepted_case_is_returned_unassigned_with_who_closed_it()
 	{
 		// Arrange
 		var cancellationToken = TestContext.Current.CancellationToken;
@@ -935,12 +935,12 @@ public class CaseEndpointsTests
 			Id = caseId,
 			AssignedToId = (string?)null,
 			AssignedToName = (string?)null,
-			CompletedById = TestCaseworkerClaims.UserId,
-			CompletedByName = "Casey Worker",
+			ClosedById = TestCaseworkerClaims.UserId,
+			ClosedByName = "Casey Worker",
 		};
 		var detail = TestAsserts.NotNull(await client.GetFromJsonAsync<CaseResponse>($"/cases/{caseId}", cancellationToken));
 		detail.Should().BeEquivalentTo(expected);
-		detail.CompletedAt.Should().NotBeNull();
+		detail.ClosedAt.Should().NotBeNull();
 		TestAsserts.NotNull(await client.GetFromJsonAsync<CaseListResponse>("/cases?isTerminal=true", cancellationToken))
 			.Items.Should().ContainSingle(i => i.Id == caseId)
 			.Which.Should().BeEquivalentTo(new
@@ -948,9 +948,9 @@ public class CaseEndpointsTests
 				expected.Id,
 				expected.AssignedToId,
 				expected.AssignedToName,
-				expected.CompletedById,
-				expected.CompletedByName,
-				detail.CompletedAt,
+				expected.ClosedById,
+				expected.ClosedByName,
+				detail.ClosedAt,
 			});
 	}
 

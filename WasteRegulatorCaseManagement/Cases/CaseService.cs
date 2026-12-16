@@ -490,12 +490,12 @@ public sealed class CaseService : ICaseService
 		caseRecord.LastModifiedAt = now;
 		if (caseRecord.IsTerminal)
 		{
-			// A completed case is no longer assigned; it keeps who completed it.
+			// A closed case is no longer assigned; it keeps who closed it.
 			// The caller is the assignee, so their assigned name stands in for a
 			// missing actor name.
-			caseRecord.CompletedById = ResolveActorUserId(user);
-			caseRecord.CompletedByName = actorName ?? caseRecord.AssignedToName;
-			caseRecord.CompletedAt = now;
+			caseRecord.ClosedById = ResolveActorUserId(user);
+			caseRecord.ClosedByName = actorName ?? caseRecord.AssignedToName;
+			caseRecord.ClosedAt = now;
 			details["previousAssigneeId"] = caseRecord.AssignedToId;
 			details["previousAssigneeName"] = caseRecord.AssignedToName;
 			caseRecord.AssignedToId = null;

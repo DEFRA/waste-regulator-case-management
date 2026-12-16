@@ -76,16 +76,16 @@ public sealed class Case
 	public string? AssignedBy { get; set; }
 
 	/// <summary>
-	/// Identifier of the user whose action completed the case; <c>null</c>
-	/// until it completes. A completed case is no longer assigned to anyone.
+	/// Identifier of the user whose action closed the case; <c>null</c>
+	/// until it is closed. A closed case is no longer assigned to anyone.
 	/// </summary>
-	public string? CompletedById { get; set; }
+	public string? ClosedById { get; set; }
 
-	/// <summary>Name of the user whose action completed the case; <c>null</c> until it completes.</summary>
-	public string? CompletedByName { get; set; }
+	/// <summary>Name of the user whose action closed the case; <c>null</c> until it is closed.</summary>
+	public string? ClosedByName { get; set; }
 
-	/// <summary>UTC timestamp the case completed; <c>null</c> until it completes.</summary>
-	public DateTime? CompletedAt { get; set; }
+	/// <summary>UTC timestamp the case was closed; <c>null</c> until it is closed.</summary>
+	public DateTime? ClosedAt { get; set; }
 
 	/// <summary>
 	/// Frozen copy of the type's template (states,

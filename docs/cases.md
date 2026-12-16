@@ -219,9 +219,9 @@ field still gets its own answer.
 
 An action that completes a case (moves it to a terminal state) also
 unassigns it: the assignee fields are cleared, and the case records who
-completed it and when (`completedById`, `completedByName`, `completedAt`).
+closed it and when (`closedById`, `closedByName`, `closedAt`).
 The previous assignee is kept on that `state-changed` timeline entry. A
-completed case cannot be assigned or unassigned again.
+closed case cannot be assigned or unassigned again.
 
 The assignee's id and name come from the caller, which holds the
 caseworker list. This service does not check them against the Accounts
@@ -249,14 +249,14 @@ trust contract — see ADR-0005.
   display name so the UI does not have to look the user up again).
 - `AssignedAt` — UTC timestamp of the most recent assignment change.
 - `AssignedBy` — id of the user who performed the assignment (for audit).
-- `CompletedById` / `CompletedByName` — who applied the action that
-  completed the case (the caller's `user:id` and the request's `actorName`,
+- `ClosedById` / `ClosedByName` — who applied the action that
+  closed the case (the caller's `user:id` and the request's `actorName`,
   or the assignee's name when no `actorName` is sent).
-- `CompletedAt` — UTC timestamp the case completed. `LastModifiedAt` is not
+- `ClosedAt` — UTC timestamp the case was closed. `LastModifiedAt` is not
   a substitute: a note added later moves it.
 
-Only an action sets the `Completed*` fields, so they are null on a case
-created already completed (such as a migrated one).
+Only an action sets the `Closed*` fields, so they are null on a case
+created already closed (such as a migrated one).
 
 The Mongo collection has an `assigneeAndSubmitted` index for the common
 "my work" / "unassigned" list queries.
@@ -275,9 +275,9 @@ The Mongo collection has an `assigneeAndSubmitted` index for the common
 
 If both are supplied, the list holds the cases assigned to that user or to no one.
 
-A case completed by an action has no assignee, so `assigneeId` returns only
-open cases, and `unassigned=true` returns completed cases too unless
-`isTerminal=false` is also supplied. Cases completed before this behaviour
+A case closed by an action has no assignee, so `assigneeId` returns only
+open cases, and `unassigned=true` returns closed cases too unless
+`isTerminal=false` is also supplied. Cases closed before this behaviour
 keep their assignee.
 
 ### Endpoints

@@ -260,7 +260,7 @@ public class CaseServiceTests : IAsyncDisposable
 		using var scope = new AssertionScope();
 		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.NotAssignedToCaller });
 		var fetched = await GetAsync(caseRecord.Id);
-		fetched.Should().BeEquivalentTo(new { StateId = "submitted", IsTerminal = false, AssignedToId = assigneeId, CompletedById = (string?)null, Version = 0 });
+		fetched.Should().BeEquivalentTo(new { StateId = "submitted", IsTerminal = false, AssignedToId = assigneeId, ClosedById = (string?)null, Version = 0 });
 		fetched.Timeline.Should().BeEmpty();
 	}
 
@@ -295,7 +295,7 @@ public class CaseServiceTests : IAsyncDisposable
 	}
 
 	[Fact]
-	public async Task ApplyAction_that_completes_the_case_unassigns_it_and_records_who_completed_it()
+	public async Task ApplyAction_that_completes_the_case_unassigns_it_and_records_who_closed_it()
 	{
 		var type = BuildType(
 			transitions: [new CaseTransition("approve", "Approve", "submitted", "approved")]
@@ -322,9 +322,9 @@ public class CaseServiceTests : IAsyncDisposable
 			AssignedToName = (string?)null,
 			AssignedAt = (DateTime?)null,
 			AssignedBy = (string?)null,
-			CompletedById = TestCaseworkerClaims.UserId,
-			CompletedByName = TestCaseworkerClaims.UserName,
-			CompletedAt = (DateTime?)TickedNow,
+			ClosedById = TestCaseworkerClaims.UserId,
+			ClosedByName = TestCaseworkerClaims.UserName,
+			ClosedAt = (DateTime?)TickedNow,
 		});
 		fetched.Timeline.Should().ContainSingle()
 			.Which.Should().BeEquivalentTo(new
@@ -377,8 +377,8 @@ public class CaseServiceTests : IAsyncDisposable
 		(await GetAsync(caseRecord.Id)).Should().BeEquivalentTo(new
 		{
 			AssignedToName = (string?)null,
-			CompletedById = TestCaseworkerClaims.UserId,
-			CompletedByName = TestCaseworkerClaims.UserName,
+			ClosedById = TestCaseworkerClaims.UserId,
+			ClosedByName = TestCaseworkerClaims.UserName,
 		});
 	}
 
@@ -409,9 +409,9 @@ public class CaseServiceTests : IAsyncDisposable
 		{
 			AssignedToId = TestCaseworkerClaims.UserId,
 			AssignedToName = TestCaseworkerClaims.UserName,
-			CompletedById = (string?)null,
-			CompletedByName = (string?)null,
-			CompletedAt = (DateTime?)null,
+			ClosedById = (string?)null,
+			ClosedByName = (string?)null,
+			ClosedAt = (DateTime?)null,
 		});
 		fetched.Timeline.Should().ContainSingle()
 			.Which.Details.Should().NotContainKey("previousAssigneeId");

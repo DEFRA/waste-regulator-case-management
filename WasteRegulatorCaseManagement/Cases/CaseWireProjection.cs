@@ -54,9 +54,9 @@ internal static class CaseWireProjection
 			caseRecord.AssignedToName,
 			caseRecord.AssignedAt,
 			caseRecord.AssignedBy,
-			caseRecord.CompletedById,
-			caseRecord.CompletedByName,
-			caseRecord.CompletedAt
+			caseRecord.ClosedById,
+			caseRecord.ClosedByName,
+			caseRecord.ClosedAt
 		);
 
 	private static CaseListItemResponse ToListItem(CaseWireListCore core) =>
@@ -79,9 +79,9 @@ internal static class CaseWireProjection
 			core.AssignedToName,
 			core.AssignedAt,
 			core.AssignedBy,
-			core.CompletedById,
-			core.CompletedByName,
-			core.CompletedAt
+			core.ClosedById,
+			core.ClosedByName,
+			core.ClosedAt
 		);
 
 	[SuppressMessage(
@@ -117,9 +117,9 @@ internal static class CaseWireProjection
 			core.AssignedAt,
 			core.AssignedBy,
 			MapTimeline(timeline),
-			core.CompletedById,
-			core.CompletedByName,
-			core.CompletedAt
+			core.ClosedById,
+			core.ClosedByName,
+			core.ClosedAt
 		);
 
 	private static CompletionEventResponse MapCompletionEvent(CompletionEventSpec spec) =>
@@ -166,8 +166,8 @@ internal static class CaseWireProjection
 		string? AssignedToName,
 		DateTime? AssignedAt,
 		string? AssignedBy,
-		string? CompletedById,
-		string? CompletedByName,
-		DateTime? CompletedAt
+		string? ClosedById,
+		string? ClosedByName,
+		DateTime? ClosedAt
 	);
 }
