@@ -75,6 +75,17 @@ internal static class CaseIntakeBinding
 			return initialStateError;
 		}
 
+		var closedById = Optional(request.ClosedById);
+		if (closedById?.Length > CaseService.MaxAssigneeIdLength)
+		{
+			return $"'closedById' must be {CaseService.MaxAssigneeIdLength} characters or fewer.";
+		}
+		var closedByName = Optional(request.ClosedByName);
+		if (closedByName?.Length > CaseService.MaxActorNameLength)
+		{
+			return $"'closedByName' must be {CaseService.MaxActorNameLength} characters or fewer.";
+		}
+
 		intake = new CaseIntake(
 			request.SourceSystemId.Trim(),
 			new CompletionEventSpec
@@ -87,10 +98,17 @@ internal static class CaseIntakeBinding
 			request.ProducerType,
 			displayData,
 			request.InitialState?.Trim(),
-			request.CreatedAt is { } createdAt ? AsUtc(createdAt) : null
+			request.CreatedAt is { } createdAt ? AsUtc(createdAt) : null,
+			closedById,
+			closedByName,
+			request.ClosedAt is { } closedAt ? AsUtc(closedAt) : null
 		);
 		return null;
 	}
+
+	// A blank value counts as missing.
+	private static string? Optional(string? value) =>
+		string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
 	private static string? RequireValue(string? value, string name) =>
 		string.IsNullOrWhiteSpace(value) ? $"'{name}' is required and must be a non-empty string." : null;

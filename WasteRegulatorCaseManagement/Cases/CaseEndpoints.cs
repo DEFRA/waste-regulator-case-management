@@ -61,8 +61,8 @@ public static class CaseEndpoints
 				"Called by the Case Intake Processor only; any other caller gets 403. Creates a case of `caseType` "
 					+ "in the case type's initial state and returns it with 201. If a case of `caseType` already "
 					+ "exists for `sourceSystemId`, returns that case with 200 and `X-Idempotent-Replay: true`, so a resent "
-					+ "submission can be discarded. `initialState` and `createdAt` are for the bulk load of "
-					+ "existing submissions."
+					+ "submission can be discarded. `initialState`, `createdAt` and the `closed*` fields are for "
+					+ "the bulk load of existing submissions."
 			)
 			.ProducesProblem(StatusCodes.Status400BadRequest)
 			.ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -290,6 +290,17 @@ public static class CaseEndpoints
 			return BadRequest(
 				InvalidRequestTitle,
 				$"'initialState' must be a state of case type '{caseType}'."
+			);
+		}
+
+		var startsClosed = intake.InitialStateId is { } startStateId
+			? type.States.Single(s => string.Equals(s.Id, startStateId, StringComparison.Ordinal)).IsTerminal
+			: type.InitialState.IsTerminal;
+		if (!startsClosed && (intake.ClosedById is not null || intake.ClosedByName is not null || intake.ClosedAt is not null))
+		{
+			return BadRequest(
+				InvalidRequestTitle,
+				"'closedById', 'closedByName' and 'closedAt' are only accepted for a case that starts in a terminal state."
 			);
 		}
 

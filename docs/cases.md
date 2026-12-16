@@ -62,6 +62,7 @@ Only the Case Intake Processor may create cases: `POST /cases` requires the
 | `displayData` | No | Map of field name to `{ "value": string, "type": "string" \| "number" \| "date" \| "boolean" }`, rendered by the caseworker dashboard. Stored and returned without interpretation. |
 | `initialState` | No | Bulk load of existing submissions only: start the case in this state of its case type instead of the initial state, so already-decided cases arrive decided. |
 | `createdAt` | No | Bulk load only: ISO 8601 submission time to keep as `submittedAt`, preserving queue order. |
+| `closedById` / `closedByName` / `closedAt` | No | Bulk load only: who closed the case in the source system and when, kept as `ClosedById` / `ClosedByName` / `ClosedAt`. Only accepted when the case starts in a terminal state, otherwise `400`. Each can be left out; a blank value counts as missing. |
 
 The case management service holds a reference to the submission, not its
 content: anything else a caseworker needs is fetched from the source system.
@@ -255,8 +256,8 @@ trust contract — see ADR-0005.
 - `ClosedAt` — UTC timestamp the case was closed. `LastModifiedAt` is not
   a substitute: a note added later moves it.
 
-Only an action sets the `Closed*` fields, so they are null on a case
-created already closed (such as a migrated one).
+An action sets the `Closed*` fields; a case created already closed (such as
+a migrated one) gets them from the bulk load, or leaves them null.
 
 The Mongo collection has an `assigneeAndSubmitted` index for the common
 "my work" / "unassigned" list queries.

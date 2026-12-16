@@ -196,6 +196,9 @@ public sealed class CaseService : ICaseService
 			OrgId = intake.OrgId,
 			ProducerType = intake.ProducerType,
 			DisplayData = new Dictionary<string, CaseDisplayField>(intake.DisplayData),
+			ClosedById = intake.ClosedById,
+			ClosedByName = intake.ClosedByName,
+			ClosedAt = intake.ClosedAt,
 		};
 
 		// Birth event: the timeline must start at submission rather

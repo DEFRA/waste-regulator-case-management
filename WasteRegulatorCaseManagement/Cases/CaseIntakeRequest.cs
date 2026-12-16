@@ -37,6 +37,15 @@ internal sealed record CaseIntakeRequest(
 	[property: Description("Bulk load only: the original submission time, kept as `submittedAt`. A time without an offset is taken as UTC.")]
 	DateTime? CreatedAt = null,
 
+	[property: Description("Bulk load only: user id of the caseworker who closed the case in the source system. Only for a case that starts in a terminal state.")]
+	string? ClosedById = null,
+
+	[property: Description("Bulk load only: name of the caseworker who closed the case. Only for a case that starts in a terminal state.")]
+	string? ClosedByName = null,
+
+	[property: Description("Bulk load only: when the case was closed in the source system. Only for a case that starts in a terminal state. A time without an offset is taken as UTC.")]
+	DateTime? ClosedAt = null,
+
 	[property: Description("Name of the submitting system, recorded on the `case-created` timeline entry.")]
 	string? Source = null
 );

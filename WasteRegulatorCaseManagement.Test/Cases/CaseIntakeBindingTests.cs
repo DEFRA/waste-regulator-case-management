@@ -136,11 +136,64 @@ public sealed class CaseIntakeBindingTests
 		intake.Should().BeNull();
 	}
 
+	[Fact]
+	public void TryRead_trims_the_closure_details_and_normalizes_closed_at_to_utc()
+	{
+		var closedAt = new DateTime(2025, 3, 10, 9, 15, 0, DateTimeKind.Unspecified);
+		var request = ValidRequest(initialState: "ACCEPTED", closedById: " user-1 ", closedByName: " Sam Patel ", closedAt: closedAt);
+
+		var error = CaseIntakeBinding.TryRead(request, out var intake);
+
+		error.Should().BeNull();
+		intake.Should().BeEquivalentTo(new
+		{
+			ClosedById = "user-1",
+			ClosedByName = "Sam Patel",
+			ClosedAt = (DateTime?)DateTime.SpecifyKind(closedAt, DateTimeKind.Utc),
+		});
+	}
+
+	[Fact]
+	public void TryRead_treats_blank_closure_details_as_missing()
+	{
+		var request = ValidRequest(initialState: "ACCEPTED", closedById: "  ", closedByName: "");
+
+		var error = CaseIntakeBinding.TryRead(request, out var intake);
+
+		error.Should().BeNull();
+		intake.Should().BeEquivalentTo(new { ClosedById = (string?)null, ClosedByName = (string?)null, ClosedAt = (DateTime?)null });
+	}
+
+	[Fact]
+	public void TryRead_returns_an_error_when_closed_by_id_is_too_long()
+	{
+		var request = ValidRequest(initialState: "ACCEPTED", closedById: new string('a', CaseService.MaxAssigneeIdLength + 1));
+
+		var error = CaseIntakeBinding.TryRead(request, out var intake);
+
+		error.Should().Be($"'closedById' must be {CaseService.MaxAssigneeIdLength} characters or fewer.");
+		intake.Should().BeNull();
+	}
+
+	[Fact]
+	public void TryRead_returns_an_error_when_closed_by_name_is_too_long()
+	{
+		var request = ValidRequest(initialState: "ACCEPTED", closedByName: new string('a', CaseService.MaxActorNameLength + 1));
+
+		var error = CaseIntakeBinding.TryRead(request, out var intake);
+
+		error.Should().Be($"'closedByName' must be {CaseService.MaxActorNameLength} characters or fewer.");
+		intake.Should().BeNull();
+	}
+
 	private static CaseIntakeRequest ValidRequest(
 		CompletionEventIntakeRequest? completionEvent = null,
 		DateTime? createdAt = null,
 		string? initialState = null,
-		IReadOnlyDictionary<string, CaseDisplayField>? displayData = null
+		IReadOnlyDictionary<string, CaseDisplayField>? displayData = null,
+		string? closedById = null,
+		string? closedByName = null,
+		DateTime? closedAt = null
 	)
 	{
 		using var payload = JsonDocument.Parse("""{"status":"ok"}""");
@@ -152,7 +205,10 @@ public sealed class CaseIntakeBindingTests
 			OrgId: "org-1",
 			DisplayData: displayData,
 			InitialState: initialState,
-			CreatedAt: createdAt
+			CreatedAt: createdAt,
+			ClosedById: closedById,
+			ClosedByName: closedByName,
+			ClosedAt: closedAt
 		);
 	}
 }
