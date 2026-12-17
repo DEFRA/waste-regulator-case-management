@@ -184,6 +184,80 @@ public class CasePersistenceBuildFilterTests
 	}
 
 	[Fact]
+	public void AssignedToSelfRendersAsEqualityWithTheCaller()
+	{
+		// Act
+		var doc = Render(new CaseQuery(AssignedTo: [CaseAssignedTo.Self], CallerUserId: "alice-1"));
+
+		// Assert
+		doc.Should().Equal(new BsonDocument("$or", new BsonArray { new BsonDocument("assignedToId", "alice-1") }));
+	}
+
+	[Fact]
+	public void AssignedToOthersExcludesTheCallerAndUnassigned()
+	{
+		// Act
+		var doc = Render(new CaseQuery(AssignedTo: [CaseAssignedTo.Others], CallerUserId: "alice-1"));
+
+		// Assert
+		doc.Should().Equal(
+			new BsonDocument(
+				"$or",
+				new BsonArray
+				{
+					new BsonDocument(
+						"assignedToId",
+						new BsonDocument("$nin", new BsonArray { BsonNull.Value, "alice-1" })
+					),
+				}
+			)
+		);
+	}
+
+	[Fact]
+	public void AssignedToNobodyRendersAsNullEquality()
+	{
+		// Act
+		var doc = Render(new CaseQuery(AssignedTo: [CaseAssignedTo.Nobody], CallerUserId: "alice-1"));
+
+		// Assert
+		doc.Should().Equal(new BsonDocument("$or", new BsonArray { new BsonDocument("assignedToId", BsonNull.Value) }));
+	}
+
+	[Fact]
+	public void SeveralAssignedToValuesRenderAsOr()
+	{
+		// Act
+		var doc = Render(
+			new CaseQuery(AssignedTo: [CaseAssignedTo.Self, CaseAssignedTo.Nobody], CallerUserId: "alice-1")
+		);
+
+		// Assert
+		doc.Should().Equal(
+			new BsonDocument(
+				"$or",
+				new BsonArray
+				{
+					new BsonDocument("assignedToId", "alice-1"),
+					new BsonDocument("assignedToId", BsonNull.Value),
+				}
+			)
+		);
+	}
+
+	[Theory]
+	[InlineData(CaseAssignedTo.Self)]
+	[InlineData(CaseAssignedTo.Others)]
+	public void AssignedToRelativeToTheCallerThrowsWithoutACaller(CaseAssignedTo assignedTo)
+	{
+		// Act
+		var render = () => Render(new CaseQuery(AssignedTo: [assignedTo]));
+
+		// Assert
+		render.Should().Throw<InvalidOperationException>();
+	}
+
+	[Fact]
 	public void MultipleClausesAreCombined()
 	{
 		var doc = Render(new CaseQuery(

@@ -282,6 +282,11 @@ public sealed class CasePersistence
 			clauses.Add(builder.Eq(w => w.AssignedToId, null));
 		}
 
+		if (query.AssignedTo is { Count: > 0 } assignedTo)
+		{
+			clauses.Add(builder.Or(assignedTo.Select(a => AssignedToFilter(a, query.CallerUserId))));
+		}
+
 		if (query.Nation is { } nation)
 		{
 			clauses.Add(builder.Eq(w => w.Nation, nation));
@@ -308,6 +313,19 @@ public sealed class CasePersistence
 
 		return clauses.Count == 0 ? builder.Empty : builder.And(clauses);
 	}
+
+	private static FilterDefinition<Case> AssignedToFilter(CaseAssignedTo assignedTo, string? callerUserId) =>
+		assignedTo switch
+		{
+			CaseAssignedTo.Self => Builders<Case>.Filter.Eq(w => w.AssignedToId, RequireCaller(callerUserId)),
+			CaseAssignedTo.Others => Builders<Case>.Filter.Nin(w => w.AssignedToId, [null, RequireCaller(callerUserId)]),
+			CaseAssignedTo.Nobody => Builders<Case>.Filter.Eq(w => w.AssignedToId, null),
+			_ => throw new ArgumentOutOfRangeException(nameof(assignedTo), assignedTo, null),
+		};
+
+	private static string RequireCaller(string? callerUserId) =>
+		callerUserId
+		?? throw new InvalidOperationException("Filtering by assignee relative to the caller needs a caller user id.");
 
 	[ExcludeFromCodeCoverage]
 	public async Task ReplaceAsync(

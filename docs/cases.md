@@ -270,11 +270,19 @@ The Mongo collection has an `assigneeAndSubmitted` index for the common
 | --- | --- |
 | `assigneeId=<userId>` | only items currently assigned to that user |
 | `unassigned=true` | only items with no current assignee |
+| `assignedTo=self` | only cases assigned to the caller |
+| `assignedTo=others` | only cases assigned to someone other than the caller |
+| `assignedTo=nobody` | only cases with no assignee |
 | `orgId=<orgId>` | only cases of that organisation |
 | `producerType=<producerType>` | only cases of that producer type, such as `DIRECT_PRODUCER`; repeat to match any of several |
 | `isTerminal=true` | only concluded cases (`false`: only open ones) |
 
 If both are supplied, the list holds the cases assigned to that user or to no one.
+
+Repeat `assignedTo` to match any of several: `assignedTo=self&assignedTo=nobody`
+lists the caller's cases and the unassigned ones. The caller is the
+`user:id` claim. `self` and `others` without one, or any other value,
+return 400.
 
 A case closed by an action has no assignee, so `assigneeId` returns only
 open cases, and `unassigned=true` returns closed cases too unless

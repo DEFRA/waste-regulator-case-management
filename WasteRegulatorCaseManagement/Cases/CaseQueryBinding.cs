@@ -19,8 +19,18 @@ internal static class CaseQueryBinding
 			SortDescending: SortDescending(request.Dir),
 			OrgId: Value(request.OrgId),
 			ProducerTypes: Values(request.ProducerType),
-			IsTerminal: request.IsTerminal
+			IsTerminal: request.IsTerminal,
+			AssignedTo: AssignedTo(request.AssignedTo)
 		);
+
+	private static IReadOnlyCollection<CaseAssignedTo>? AssignedTo(string[]? values) =>
+		Values(values)?.Select(value => value switch
+		{
+			"self" => CaseAssignedTo.Self,
+			"others" => CaseAssignedTo.Others,
+			"nobody" => CaseAssignedTo.Nobody,
+			_ => throw new BadHttpRequestException("'assignedTo' must be one of self, others, nobody."),
+		}).ToList();
 
 	/// <summary>
 	/// <c>desc</c>/<c>descending</c> → <c>true</c>, <c>asc</c>/<c>ascending</c>

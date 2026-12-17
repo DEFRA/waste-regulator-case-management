@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using WasteRegulatorCaseManagement.Cases;
 
 namespace WasteRegulatorCaseManagement.Test.Cases;
@@ -42,6 +43,39 @@ public class CaseQueryBindingTests
 		query.Page.Should().Be(1);
 		query.PageSize.Should().Be(CaseQuery.DefaultPageSize);
 		query.UnassignedOnly.Should().BeFalse();
+		query.AssignedTo.Should().BeNull();
+	}
+
+	[Fact]
+	public void AssignedToValuesAreParsedWithBlankAndRepeatedValuesDropped()
+	{
+		// Arrange
+		var request = new CaseListRequest { AssignedTo = ["self", " others ", "", "nobody", "self"] };
+
+		// Act
+		var query = CaseQueryBinding.FromRequest(request);
+
+		// Assert
+		query.AssignedTo.Should().Equal(CaseAssignedTo.Self, CaseAssignedTo.Others, CaseAssignedTo.Nobody);
+	}
+
+	[Theory]
+	[InlineData("everyone")]
+	[InlineData("SELF")]
+	[InlineData("0")]
+	public void UnknownAssignedToValueIsRejected(string value)
+	{
+		// Arrange
+		var request = new CaseListRequest { AssignedTo = ["self", value] };
+
+		// Act
+		var act = () => CaseQueryBinding.FromRequest(request);
+
+		// Assert
+		act.Should().Throw<BadHttpRequestException>()
+			.Which.Should().BeEquivalentTo(
+				new { StatusCode = 400, Message = "'assignedTo' must be one of self, others, nobody." }
+			);
 	}
 
 	[Theory]

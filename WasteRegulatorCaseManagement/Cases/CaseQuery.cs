@@ -44,6 +44,15 @@ namespace WasteRegulatorCaseManagement.Cases;
 /// <c>true</c> restricts to concluded cases, <c>false</c> to open ones;
 /// <c>null</c> means both.
 /// </param>
+/// <param name="AssignedTo">
+/// Restrict to cases whose assignee, relative to <paramref name="CallerUserId"/>,
+/// is any in this set. Empty/null means "any assignee".
+/// </param>
+/// <param name="CallerUserId">
+/// The user <see cref="CaseAssignedTo.Self"/> and
+/// <see cref="CaseAssignedTo.Others"/> are relative to. Set from the caller's
+/// <c>user:id</c> claim, never from the query string.
+/// </param>
 public sealed record CaseQuery(
 	IReadOnlyCollection<string>? CaseTypes = null,
 	IReadOnlyCollection<string>? StateIds = null,
@@ -57,7 +66,9 @@ public sealed record CaseQuery(
 	bool? SortDescending = null,
 	string? OrgId = null,
 	bool? IsTerminal = null,
-	IReadOnlyCollection<string>? ProducerTypes = null)
+	IReadOnlyCollection<string>? ProducerTypes = null,
+	IReadOnlyCollection<CaseAssignedTo>? AssignedTo = null,
+	string? CallerUserId = null)
 {
 	public const int DefaultPageSize = 20;
 	public const int MinPageSize = 1;

@@ -31,6 +31,13 @@ internal sealed class CaseListRequest
 	[Description("`true` for only the cases with no assignee.")]
 	public bool? Unassigned { get; init; }
 
+	[FromQuery(Name = "assignedTo")]
+	[Description(
+		"Only cases assigned to the caller (`self`), to someone else (`others`) or to no one (`nobody`). "
+			+ "Repeat to match any of several."
+	)]
+	public string[]? AssignedTo { get; init; }
+
 	[FromQuery(Name = "orgId")]
 	[Description("Only cases of this organisation.")]
 	public string? OrgId { get; init; }
