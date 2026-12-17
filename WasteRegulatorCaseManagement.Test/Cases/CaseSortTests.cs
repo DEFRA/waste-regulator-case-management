@@ -207,14 +207,18 @@ public class CaseSortTests
 	}
 
 	[Theory]
-	[InlineData("name", CaseSort.OrganisationNamePath)]
-	[InlineData("assignee", CaseSort.AssigneeNamePath)]
-	public void BuildStages_text_sort_flags_missing_values_and_lower_cases_the_key(string token, string path)
+	[InlineData("name", CaseSort.OrganisationNameKeyPath, CaseSort.OrganisationNamePath)]
+	[InlineData("assignee", CaseSort.AssigneeNameKeyPath, CaseSort.AssigneeNamePath)]
+	public void BuildStages_text_sort_flags_missing_values_and_prefers_the_stored_key(string token, string keyPath, string path)
 	{
 		var stages = CaseSort.BuildStages(token, descendingOverride: null, s_rank);
 
 		var (addFields, sort) = stages!.Value;
-		var field = "$" + path;
+		var key = new BsonDocument("$ifNull", new BsonArray
+		{
+			"$" + keyPath,
+			new BsonDocument("$toLower", "$" + path)
+		});
 		using var scope = new AssertionScope();
 		addFields.Should().Equal(new BsonDocument
 		{
@@ -222,16 +226,12 @@ public class CaseSortTests
 				CaseSort.MissingField,
 				new BsonDocument("$cond", new BsonArray
 				{
-					new BsonDocument("$and", new BsonArray
-					{
-						new BsonDocument("$eq", new BsonArray { new BsonDocument("$type", field), "string" }),
-						new BsonDocument("$ne", new BsonArray { field, "" })
-					}),
-					0,
-					1
+					new BsonDocument("$eq", new BsonArray { key, "" }),
+					1,
+					0
 				})
 			},
-			{ CaseSort.TextKeyField, new BsonDocument("$toLower", field) }
+			{ CaseSort.TextKeyField, key }
 		});
 		// Missing values sort last whatever the direction, then A to Z, then
 		// the oldest-submitted tiebreak.

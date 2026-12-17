@@ -267,10 +267,10 @@ If both are supplied, the list holds the cases assigned to that user or to no on
 
 | `sort` | Orders by | Default `dir` |
 | --- | --- | --- |
-| `name` | `displayData.organisationName.value`, ignoring case | `asc` |
+| `name` | `displayData.organisationName.value`, ignoring case and accents | `asc` |
 | `date` | `submittedAt` | `desc` |
 | `status` | the case type's states, in the order the case type declares them | `asc` |
-| `assignee` | `assignedToName`, ignoring case | `asc` |
+| `assignee` | `assignedToName`, ignoring case and accents | `asc` |
 
 `dir` is `asc` or `desc`. Both parameters ignore case and surrounding spaces.
 Any other value is rejected with `400 Bad Request` naming the accepted values.
@@ -278,6 +278,13 @@ Under `name` and `assignee`, cases with no value (missing or empty) come last
 in either direction. Under every sort but `date`, ties are broken oldest
 submitted first, then by id, whatever `dir` is: `dir` reverses only the main
 sort. Ties under `date` are broken by id. Either way paging is stable.
+
+`name` and `assignee` sort on `organisationNameSortKey` and
+`assignedToNameSortKey`, which are worked out from the names each time a case is
+written. They are stored only in the `cases` collection: API responses and audit
+events leave them out. At startup `CaseSortKeyBackfill` adds them to cases
+written before they existed. Until then those cases sort on the lower-cased
+name, which ignores case for unaccented letters only.
 
 ### Endpoints
 

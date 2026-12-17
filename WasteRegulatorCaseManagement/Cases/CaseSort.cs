@@ -14,8 +14,9 @@ namespace WasteRegulatorCaseManagement.Cases;
 /// via <c>$switch</c>.
 /// </para>
 /// <para>
-/// <b>Name</b> and <b>assignee</b> sort on text ignoring case, with cases that
-/// have no value last in either direction, so both need computed fields.
+/// <b>Name</b> and <b>assignee</b> sort on keys stored with the case that
+/// ignore case and accents (see <see cref="CaseSortKey"/>). Cases that have no
+/// value come last in either direction, so both still need computed fields.
 /// </para>
 /// <para>
 /// <b>Date</b> is a plain sort on <c>submittedAt</c> and needs no computed
@@ -47,6 +48,10 @@ internal static class CaseSort
 	// The stored fields the text sorts read.
 	internal const string OrganisationNamePath = "displayData.organisationName.value";
 	internal const string AssigneeNamePath = "assignedToName";
+
+	// The keys stored from those fields (see CaseSortKey).
+	internal const string OrganisationNameKeyPath = "organisationNameSortKey";
+	internal const string AssigneeNameKeyPath = "assignedToNameSortKey";
 
 	// Computed fields injected by an $addFields stage, removed ($unset)
 	// before the aggregation result is deserialised to Case.
@@ -136,8 +141,8 @@ internal static class CaseSort
 		return Normalise(sortToken) switch
 		{
 			StatusToken => BuildStatusStages(descendingOverride, statusRank),
-			NameToken => BuildTextStages(OrganisationNamePath, descendingOverride),
-			AssigneeToken => BuildTextStages(AssigneeNamePath, descendingOverride),
+			NameToken => BuildTextStages(OrganisationNameKeyPath, OrganisationNamePath, descendingOverride),
+			AssigneeToken => BuildTextStages(AssigneeNameKeyPath, AssigneeNamePath, descendingOverride),
 			DateToken => BuildDateStages(descendingOverride),
 			_ => null
 		};
@@ -156,24 +161,31 @@ internal static class CaseSort
 	}
 
 	private static (BsonDocument?, BsonDocument) BuildTextStages(
-		string path, bool? descendingOverride)
+		string keyPath, string path, bool? descendingOverride)
 	{
 		// Default = A to Z.
 		var dir = descendingOverride == true ? -1 : 1;
-		var field = "$" + path;
-		// A missing, non-string or empty value counts as missing, flagged 1
-		// so it sorts after every case with a value whichever way the text
-		// sorts. $toLower of a missing value is "", so the key itself never
-		// needs guarding.
-		var hasValue = new BsonDocument("$and", new BsonArray
+		// A case written before the keys were stored has none until the
+		// backfill reaches it, so it sorts on the lower-cased name meanwhile.
+		// $toLower of a missing value is "", so a case with no name ends up
+		// with "" either way and is flagged 1 to sort last in both directions.
+		var key = new BsonDocument("$ifNull", new BsonArray
 		{
-			new BsonDocument("$eq", new BsonArray { new BsonDocument("$type", field), "string" }),
-			new BsonDocument("$ne", new BsonArray { field, "" })
+			"$" + keyPath,
+			new BsonDocument("$toLower", "$" + path)
 		});
 		var addFields = new BsonDocument
 		{
-			{ MissingField, new BsonDocument("$cond", new BsonArray { hasValue, 0, 1 }) },
-			{ TextKeyField, new BsonDocument("$toLower", field) }
+			{
+				MissingField,
+				new BsonDocument("$cond", new BsonArray
+				{
+					new BsonDocument("$eq", new BsonArray { key, "" }),
+					1,
+					0
+				})
+			},
+			{ TextKeyField, key }
 		};
 		var sort = new BsonDocument { { MissingField, 1 } }.AddRange(StableSort(TextKeyField, dir));
 		return (addFields, sort);

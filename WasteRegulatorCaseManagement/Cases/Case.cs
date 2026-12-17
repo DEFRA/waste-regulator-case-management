@@ -69,6 +69,13 @@ public sealed class Case
 	/// </summary>
 	public string? AssignedToName { get; set; }
 
+	/// <summary>
+	/// <see cref="AssignedToName"/> as the case list sorts it. Worked out on
+	/// every write, never read back.
+	/// </summary>
+	[BsonElement(CaseSort.AssigneeNameKeyPath)]
+	public string? AssignedToNameSortKey => CaseSortKey.From(AssignedToName);
+
 	/// <summary>UTC timestamp the current assignment was made; <c>null</c> when unassigned.</summary>
 	public DateTime? AssignedAt { get; set; }
 
@@ -127,6 +134,14 @@ public sealed class Case
 	/// and returned without interpretation.
 	/// </summary>
 	public Dictionary<string, CaseDisplayField> DisplayData { get; init; } = new();
+
+	/// <summary>
+	/// The <c>organisationName</c> in <see cref="DisplayData"/> as the case
+	/// list sorts it. Worked out on every write, never read back.
+	/// </summary>
+	[BsonElement(CaseSort.OrganisationNameKeyPath)]
+	public string? OrganisationNameSortKey =>
+		CaseSortKey.From(DisplayData?.GetValueOrDefault("organisationName")?.Value);
 
 	/// <summary>
 	/// The decision fields supplied with the most recent action that carried

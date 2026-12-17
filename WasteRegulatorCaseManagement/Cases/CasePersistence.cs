@@ -340,7 +340,7 @@ public sealed class CasePersistence
 						AuditEventFor(
 							caseRecord,
 							AuditEventOperation.Update,
-							before.ToBsonDocument(),
+							AuditDocument(before),
 							completionContent
 						),
 						transactionCancellationToken
@@ -388,11 +388,20 @@ public sealed class CasePersistence
 			EntityId: $"case_{caseRecord.Id}",
 			Version: caseRecord.Version,
 			Before: before,
-			After: caseRecord.ToBsonDocument(),
+			After: AuditDocument(caseRecord),
 			SchemaVersion: AuditSchemaVersion,
 			OccurredAt: entry.PerformedAt,
 			CompletionContent: completionContent
 		);
+	}
+
+	// The sort keys only repeat the names, so audit events leave them out.
+	private static BsonDocument AuditDocument(Case caseRecord)
+	{
+		var document = caseRecord.ToBsonDocument();
+		document.Remove(CaseSort.OrganisationNameKeyPath);
+		document.Remove(CaseSort.AssigneeNameKeyPath);
+		return document;
 	}
 
 	private static string AuditActor(string? performedById) =>
