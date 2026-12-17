@@ -1,10 +1,16 @@
 using AwesomeAssertions.Execution;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.Driver.Core.Events;
+using NSubstitute;
 using WasteRegulatorCaseManagement.AuditEvents;
 using WasteRegulatorCaseManagement.Cases;
 using WasteRegulatorCaseManagement.Test.TestSupport;
+using WasteRegulatorCaseManagement.Utils.Mongo;
 
 namespace WasteRegulatorCaseManagement.Test.Cases;
 
@@ -21,9 +27,12 @@ public sealed class CaseSortKeyMongoIntegrationTests : IAsyncDisposable
 	private readonly TestMongoDbClientFactory _clientFactory;
 	private readonly CasePersistence _persistence;
 	private readonly CaseSortKeyBackfill _backfill;
+	private readonly ListLogger<CaseSortKeyBackfill> _logger = new();
+	private readonly string _connectionString;
 
 	public CaseSortKeyMongoIntegrationTests(MongoIntegrationFixture fixture)
 	{
+		_connectionString = fixture.ConnectionString;
 		_clientFactory = new TestMongoDbClientFactory(fixture.ConnectionString, _databaseName);
 		_persistence = new CasePersistence(
 			_clientFactory,
@@ -31,7 +40,7 @@ public sealed class CaseSortKeyMongoIntegrationTests : IAsyncDisposable
 			new CaseRegistry([]),
 			new AuditEventService(_clientFactory, TimeProvider.System)
 		);
-		_backfill = new CaseSortKeyBackfill(_clientFactory, NullLogger<CaseSortKeyBackfill>.Instance);
+		_backfill = new CaseSortKeyBackfill(_clientFactory, _logger);
 	}
 
 	public async ValueTask DisposeAsync()
@@ -54,6 +63,8 @@ public sealed class CaseSortKeyMongoIntegrationTests : IAsyncDisposable
 			LastModifiedAt = s_now,
 			AssignedToName = name,
 			DisplayData = name is null ? [] : new() { ["organisationName"] = new CaseDisplayField(name, "string") },
+			TemplateSnapshot = CaseTemplateSnapshot.Capture(TestCaseType.Create("test", "Test type")),
+			TemplateVersion = "v1",
 			Timeline =
 			{
 				new CaseTimelineEntry
@@ -67,14 +78,20 @@ public sealed class CaseSortKeyMongoIntegrationTests : IAsyncDisposable
 			},
 		};
 
+	// A case as it was stored before the keys existed.
+	private static BsonDocument WithoutKeys(Case caseRecord)
+	{
+		var document = caseRecord.ToBsonDocument();
+		document.Remove("organisationNameSortKey");
+		document.Remove("assignedToNameSortKey");
+		return document;
+	}
+
 	private async Task InsertWithoutKeysAsync(params Case[] cases)
 	{
 		foreach (var caseRecord in cases)
 		{
-			var document = caseRecord.ToBsonDocument();
-			document.Remove("organisationNameSortKey");
-			document.Remove("assignedToNameSortKey");
-			await RawCases.InsertOneAsync(document, cancellationToken: TestContext.Current.CancellationToken);
+			await RawCases.InsertOneAsync(WithoutKeys(caseRecord), cancellationToken: TestContext.Current.CancellationToken);
 		}
 	}
 
@@ -161,5 +178,144 @@ public sealed class CaseSortKeyMongoIntegrationTests : IAsyncDisposable
 		(await StoredKeysAsync(named)).Should().Be(((BsonValue)"elodie", (BsonValue)"elodie"));
 		(await StoredKeysAsync(nameless)).Should().Be(((BsonValue)BsonNull.Value, (BsonValue)BsonNull.Value));
 		(await _persistence.GetByIdAsync(named.Id, ct)).Should().BeEquivalentTo(named);
+	}
+
+	[Fact]
+	public async Task Backfill_stores_the_keys_on_more_cases_than_fit_in_one_batch()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		const int CaseCount = 501;
+		await RawCases.InsertManyAsync(
+			Enumerable.Range(0, CaseCount).Select(_ => WithoutKeys(NewCase("Adam"))),
+			cancellationToken: ct
+		);
+
+		var updated = await _backfill.RunAsync(ct);
+
+		using var scope = new AssertionScope();
+		updated.Should().Be(CaseCount);
+		(await RawCases.CountDocumentsAsync(new BsonDocument("organisationNameSortKey", "adam"), cancellationToken: ct))
+			.Should().Be(CaseCount);
+	}
+
+	[Fact]
+	public async Task Backfill_skips_a_case_that_changes_after_it_was_read()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var caseRecord = NewCase("Adam");
+		await InsertWithoutKeysAsync(caseRecord);
+		// An instance that does not know about the keys reassigns the case
+		// just before the backfill writes to it.
+		var settings = MongoClientSettings.FromConnectionString(_connectionString);
+		settings.ClusterConfigurator = cluster => cluster.Subscribe<CommandStartedEvent>(command =>
+		{
+			if (command.CommandName != "update") return;
+			RawCases.UpdateOne(
+				new BsonDocument("_id", caseRecord.Id),
+				new BsonDocument
+				{
+					{ "$set", new BsonDocument("assignedToName", "Zoe") },
+					{ "$inc", new BsonDocument("version", 1) },
+				},
+				cancellationToken: ct
+			);
+		});
+		using var racingClient = new MongoClient(settings);
+		var racingFactory = Substitute.For<IMongoDbClientFactory>();
+		racingFactory.GetCollection<Case>("cases")
+			.Returns(racingClient.GetDatabase(_databaseName).GetCollection<Case>("cases"));
+		var racingBackfill = new CaseSortKeyBackfill(racingFactory, _logger);
+
+		var updated = await racingBackfill.RunAsync(ct);
+
+		var document = await RawCases.Find(new BsonDocument("_id", caseRecord.Id)).SingleAsync(ct);
+		using var scope = new AssertionScope();
+		updated.Should().Be(0);
+		document["assignedToName"].AsString.Should().Be("Zoe");
+		document.Names.Should().NotContain(name => name.EndsWith("SortKey"));
+	}
+
+	private static async Task RunToCompletionAsync(CaseSortKeyBackfill backfill)
+	{
+		await backfill.StartAsync(TestContext.Current.CancellationToken);
+		await TestAsserts.NotNull(backfill.ExecuteTask);
+	}
+
+	[Fact]
+	public async Task Startup_logs_the_number_of_cases_updated_and_nothing_when_there_are_none()
+	{
+		await InsertWithoutKeysAsync(NewCase("Adam"), NewCase("Zoe"));
+
+		await RunToCompletionAsync(_backfill);
+		await RunToCompletionAsync(new CaseSortKeyBackfill(_clientFactory, _logger));
+
+		_logger.Records.Should().ContainSingle().Which.Should().BeEquivalentTo(
+			new { Level = LogLevel.Information, Message = "Stored sort keys on 2 existing cases" }
+		);
+	}
+
+	[Fact]
+	public async Task Startup_logs_a_failure_without_stopping_the_service()
+	{
+		var failure = new InvalidOperationException("boom");
+		var failingFactory = Substitute.For<IMongoDbClientFactory>();
+		failingFactory.GetCollection<Case>("cases").Returns(_ => throw failure);
+
+		await RunToCompletionAsync(new CaseSortKeyBackfill(failingFactory, _logger));
+
+		_logger.Records.Should().ContainSingle().Which.Should().BeEquivalentTo(
+			new
+			{
+				Level = LogLevel.Error,
+				Message = "Failed to store sort keys on existing cases",
+				Exception = failure,
+			}
+		);
+	}
+
+	[Fact]
+	public async Task Startup_does_not_log_a_failure_when_the_service_is_shutting_down()
+	{
+		var cancelledFactory = Substitute.For<IMongoDbClientFactory>();
+		cancelledFactory.GetCollection<Case>("cases").Returns(_ => throw new OperationCanceledException());
+
+		var run = () => RunToCompletionAsync(new CaseSortKeyBackfill(cancelledFactory, _logger));
+
+		await run.Should().ThrowAsync<OperationCanceledException>();
+		_logger.Records.Should().BeEmpty();
+	}
+
+	[Fact]
+	public void AddCaseFramework_registers_the_backfill_to_run_at_startup()
+	{
+		new ServiceCollection()
+			.AddCaseFramework()
+			.Should()
+			.ContainSingle(service =>
+				service.ServiceType == typeof(IHostedService)
+				&& service.ImplementationType == typeof(CaseSortKeyBackfill)
+			);
+	}
+
+	[Fact]
+	public void Organisation_name_key_is_null_when_the_display_data_or_field_is_null()
+	{
+		var fieldIsNull = new Dictionary<string, CaseDisplayField> { ["organisationName"] = null! };
+
+		using var scope = new AssertionScope();
+		WithDisplayData(fieldIsNull).OrganisationNameSortKey.Should().BeNull();
+		WithDisplayData(null!).OrganisationNameSortKey.Should().BeNull();
+
+		static Case WithDisplayData(Dictionary<string, CaseDisplayField> displayData) =>
+			new()
+			{
+				SourceSystemId = "source-1",
+				CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
+				Nation = "ENGLAND",
+				OrgId = "org-1",
+				CaseType = "test",
+				StateId = "submitted",
+				DisplayData = displayData,
+			};
 	}
 }

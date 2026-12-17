@@ -14,6 +14,9 @@ public class CaseSortKeyTests
 	[InlineData("Gwŷn Tŵr", "gwyn twr")]
 	[InlineData("Łukasz Ørsted", "lukasz orsted")]
 	[InlineData("Æther Straße", "aether strasse")]
+	[InlineData("Đorđe Guðrún", "dorde gudrun")]
+	[InlineData("Œuvre Þór", "oeuvre thor")]
+	[InlineData("Işıl", "isil")]
 	[InlineData("Île-de-France №1", "ile-de-france no1")]
 	public void From_drops_case_and_accents(string? value, string? expected)
 	{
