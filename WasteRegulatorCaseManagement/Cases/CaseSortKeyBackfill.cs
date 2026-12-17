@@ -24,9 +24,7 @@ internal sealed class CaseSortKeyBackfill(
 			var updated = await RunAsync(stoppingToken);
 			if (updated > 0)
 			{
-#pragma warning disable
 				logger.LogInformation("Stored sort keys on {CaseCount} existing cases", updated);
-#pragma warning enable
 			}
 		}
 		catch (Exception exception) when (exception is not OperationCanceledException)
