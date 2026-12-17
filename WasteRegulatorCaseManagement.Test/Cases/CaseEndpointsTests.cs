@@ -1993,7 +1993,7 @@ public class CaseEndpointsTests
 		using var client = factory.CreateClient();
 
 		var response = await client.GetAsync(
-			"/cases?caseType=re-accreditation&caseType=other-type&stateId=submitted&search=acme&assigneeId=alice-1&unassigned=true&assignedTo=self&assignedTo=nobody&orgId=org-00456&producerType=DIRECT_PRODUCER&producerType=COMPLIANCE_SCHEME&page=2&pageSize=5",
+			"/cases?caseType=re-accreditation&caseType=other-type&stateId=submitted&search=acme&assignedTo=self&assignedTo=nobody&orgId=org-00456&producerType=DIRECT_PRODUCER&producerType=COMPLIANCE_SCHEME&page=2&pageSize=5",
 			cancellationToken
 		);
 		response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -2010,8 +2010,6 @@ public class CaseEndpointsTests
 			{
 				CallerUserId = "test-user",
 				Search = "acme",
-				AssigneeId = "alice-1",
-				UnassignedOnly = true,
 				OrgId = "org-00456",
 				Page = 2,
 				PageSize = 5,

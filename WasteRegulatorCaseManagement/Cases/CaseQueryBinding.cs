@@ -11,8 +11,6 @@ internal static class CaseQueryBinding
 			CaseTypes: Values(request.CaseType),
 			StateIds: Values(request.StateId),
 			Search: Value(request.Search),
-			AssigneeId: Value(request.AssigneeId),
-			UnassignedOnly: request.Unassigned ?? false,
 			Page: request.Page ?? 1,
 			PageSize: request.PageSize ?? CaseQuery.DefaultPageSize,
 			Sort: Value(request.Sort),

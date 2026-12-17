@@ -261,27 +261,6 @@ public sealed class CasePersistence
 			clauses.Add(builder.Regex("_id", new MongoDB.Bson.BsonRegularExpression($"^{escaped}", "i")));
 		}
 
-		var assigneeId = query.NormalisedAssigneeId;
-		if (assigneeId is not null && query.UnassignedOnly)
-		{
-			// "Show me my work and anything still up for grabs" — assigned to
-			// the user OR unassigned.
-			clauses.Add(
-				builder.Or(
-					builder.Eq(w => w.AssignedToId, assigneeId),
-					builder.Eq(w => w.AssignedToId, null)
-				)
-			);
-		}
-		else if (assigneeId is not null)
-		{
-			clauses.Add(builder.Eq(w => w.AssignedToId, assigneeId));
-		}
-		else if (query.UnassignedOnly)
-		{
-			clauses.Add(builder.Eq(w => w.AssignedToId, null));
-		}
-
 		if (query.AssignedTo is { Count: > 0 } assignedTo)
 		{
 			clauses.Add(builder.Or(assignedTo.Select(a => AssignedToFilter(a, query.CallerUserId))));

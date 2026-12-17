@@ -42,7 +42,6 @@ public class CaseQueryBindingTests
 
 		query.Page.Should().Be(1);
 		query.PageSize.Should().Be(CaseQuery.DefaultPageSize);
-		query.UnassignedOnly.Should().BeFalse();
 		query.AssignedTo.Should().BeNull();
 	}
 

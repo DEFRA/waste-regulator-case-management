@@ -21,16 +21,6 @@ internal sealed class CaseListRequest
 	[Description("Only cases whose id starts with this text, ignoring case.")]
 	public string? Search { get; init; }
 
-	[FromQuery(Name = "assigneeId")]
-	[Description(
-		"Only cases assigned to this user id. With `unassigned=true`, cases assigned to this user id or to no one."
-	)]
-	public string? AssigneeId { get; init; }
-
-	[FromQuery(Name = "unassigned")]
-	[Description("`true` for only the cases with no assignee.")]
-	public bool? Unassigned { get; init; }
-
 	[FromQuery(Name = "assignedTo")]
 	[Description(
 		"Only cases assigned to the caller (`self`), to someone else (`others`) or to no one (`nobody`). "

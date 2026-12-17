@@ -148,42 +148,6 @@ public class CasePersistenceBuildFilterTests
 	}
 
 	[Fact]
-	public void AssigneeIdAloneRendersAsEquality()
-	{
-		var doc = Render(new CaseQuery(AssigneeId: " user-1 "));
-
-		doc["assignedToId"].AsString.Should().Be("user-1");
-	}
-
-	[Fact]
-	public void UnassignedOnlyAloneRendersAsNullEquality()
-	{
-		var doc = Render(new CaseQuery(UnassignedOnly: true));
-
-		doc["assignedToId"].Should().Be(BsonNull.Value);
-	}
-
-	[Fact]
-	public void AssigneeIdWithUnassignedOnlyRendersAsOr()
-	{
-		var doc = Render(new CaseQuery(AssigneeId: "user-1", UnassignedOnly: true));
-
-		var or = doc["$or"].AsBsonArray;
-		or.Count.Should().Be(2);
-		using var scope = new AssertionScope();
-		or[0]["assignedToId"].AsString.Should().Be("user-1");
-		or[1]["assignedToId"].Should().Be(BsonNull.Value);
-	}
-
-	[Fact]
-	public void BlankAssigneeIdIsIgnored()
-	{
-		var doc = Render(new CaseQuery(AssigneeId: "   "));
-
-		doc.Should().BeEmpty();
-	}
-
-	[Fact]
 	public void AssignedToSelfRendersAsEqualityWithTheCaller()
 	{
 		// Act
@@ -263,11 +227,12 @@ public class CasePersistenceBuildFilterTests
 		var doc = Render(new CaseQuery(
 			CaseTypes: s_typeIdsReAccreditation,
 			StateIds: s_stateIdsSubmitted,
-			AssigneeId: "user-1"));
+			AssignedTo: [CaseAssignedTo.Self],
+			CallerUserId: "user-1"));
 
 		using var scope = new AssertionScope();
 		doc["caseType"]["$in"].AsBsonArray[0].AsString.Should().Be("re-accreditation");
 		doc["stateId"]["$in"].AsBsonArray[0].AsString.Should().Be("submitted");
-		doc["assignedToId"].AsString.Should().Be("user-1");
+		doc["$or"][0]["assignedToId"].AsString.Should().Be("user-1");
 	}
 }
