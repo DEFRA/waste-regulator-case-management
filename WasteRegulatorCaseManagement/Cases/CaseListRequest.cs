@@ -46,11 +46,15 @@ internal sealed class CaseListRequest
 	public bool? IsTerminal { get; init; }
 
 	[FromQuery(Name = "sort")]
-	[Description("`status` orders the cases by their case type's states, in the order the case type declares them.")]
+	[Description(
+		"How to order the cases: `name` by organisation name, `date` by when they were submitted, `status` by their case type's states in the order the case type declares them, `assignee` by the assigned caseworker's name. Name and assignee ignore case and put cases without one last. Except under `date`, cases that tie are listed oldest submitted first, whatever `dir` is. Any other value is rejected with 400. Without it, newest submitted first."
+	)]
 	public string? Sort { get; init; }
 
 	[FromQuery(Name = "dir")]
-	[Description("`asc` or `desc`, the direction of `sort`.")]
+	[Description(
+		"`asc` or `desc`, the direction of `sort`. Any other value is rejected with 400. Defaults to `desc` for `date` and `asc` for the others."
+	)]
 	public string? Dir { get; init; }
 
 	[FromQuery(Name = "page")]

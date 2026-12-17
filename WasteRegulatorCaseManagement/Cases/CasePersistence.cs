@@ -181,25 +181,31 @@ public sealed class CasePersistence
 		);
 
 		List<Case> items;
-		if (sortStages is null)
+		if (sortStages is not { AddFields: not null })
 		{
-			// Default path: newest submitted first, with the per-item Timeline projected
-			// away: the list endpoint never renders it and it
-			// dominates document size on chatty items.
+			// Find path, for the default order and any sort on stored fields
+			// only, so the submitted indexes serve it. The default is newest
+			// submitted first. The per-item Timeline is projected away: the
+			// list endpoint never renders it and it dominates document size on
+			// chatty items.
 			var projection = Builders<Case>.Projection.Exclude(w => w.Timeline);
+			SortDefinition<Case> sort = sortStages is { Sort: var fieldSort }
+				? fieldSort
+				: Builders<Case>.Sort.Descending(w => w.SubmittedAt);
 
 			items = await Collection
 				.Find(filter)
 				.Project<Case>(projection)
-				.SortByDescending(w => w.SubmittedAt)
+				.Sort(sort)
 				.Skip(skip)
 				.Limit(pageSize)
 				.ToListAsync(cancellationToken);
 		}
 		else
 		{
-			// Status sort: the status rank can't be expressed as a plain field
-			// sort, so an aggregation computes the sort key. Two $unset stages:
+			// Computed sort (status, name, assignee): the key can't be
+			// expressed as a plain field sort, so an aggregation computes it.
+			// Two $unset stages:
 			// the first drops the Timeline (the same one the default projection
 			// excludes) BEFORE the in-memory $sort so the sort buffers slim
 			// documents; the second drops the computed sort field AFTER the
@@ -218,15 +224,12 @@ public sealed class CasePersistence
 			{
 				new("$match", matchDoc),
 				new("$unset", "timeline"),
+				new("$addFields", addFields),
+				new("$sort", sort),
+				new("$unset", new BsonArray(CaseSort.ComputedFields)),
+				new("$skip", skip),
+				new("$limit", pageSize),
 			};
-			if (addFields is not null)
-			{
-				stages.Add(new BsonDocument("$addFields", addFields));
-			}
-			stages.Add(new BsonDocument("$sort", sort));
-			stages.Add(new BsonDocument("$unset", new BsonArray(CaseSort.ComputedFields)));
-			stages.Add(new BsonDocument("$skip", skip));
-			stages.Add(new BsonDocument("$limit", pageSize));
 
 			PipelineDefinition<Case, Case> pipeline = stages;
 			using var cursor = await Collection.AggregateAsync(
@@ -337,7 +340,7 @@ public sealed class CasePersistence
 						AuditEventFor(
 							caseRecord,
 							AuditEventOperation.Update,
-							before.ToBsonDocument(),
+							AuditDocument(before),
 							completionContent
 						),
 						transactionCancellationToken
@@ -385,11 +388,20 @@ public sealed class CasePersistence
 			EntityId: $"case_{caseRecord.Id}",
 			Version: caseRecord.Version,
 			Before: before,
-			After: caseRecord.ToBsonDocument(),
+			After: AuditDocument(caseRecord),
 			SchemaVersion: AuditSchemaVersion,
 			OccurredAt: entry.PerformedAt,
 			CompletionContent: completionContent
 		);
+	}
+
+	// The sort keys only repeat the names, so audit events leave them out.
+	private static BsonDocument AuditDocument(Case caseRecord)
+	{
+		var document = caseRecord.ToBsonDocument();
+		document.Remove(CaseSort.OrganisationNameKeyPath);
+		document.Remove(CaseSort.AssigneeNameKeyPath);
+		return document;
 	}
 
 	private static string AuditActor(string? performedById) =>
