@@ -61,8 +61,8 @@ public static class CaseEndpoints
 				"Called by the Case Intake Processor only; any other caller gets 403. Creates a case of `caseType` "
 					+ "in the case type's initial state and returns it with 201. If a case of `caseType` already "
 					+ "exists for `sourceSystemId`, returns that case with 200 and `X-Idempotent-Replay: true`, so a resent "
-					+ "submission can be discarded. `initialState` and `createdAt` are for the bulk load of "
-					+ "existing submissions."
+					+ "submission can be discarded. `initialState`, `createdAt` and the `closed*` fields are for "
+					+ "the bulk load of existing submissions."
 			)
 			.ProducesProblem(StatusCodes.Status400BadRequest)
 			.ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -282,15 +282,9 @@ public static class CaseEndpoints
 
 		var intake = intakeOrNull
 			?? throw new InvalidOperationException("Intake was validated but not assigned.");
-		if (
-			intake.InitialStateId is { } initialStateId
-			&& !type.States.Any(s => string.Equals(s.Id, initialStateId, StringComparison.Ordinal))
-		)
+		if (IntakeStateError(intake, type, caseType) is { } stateError)
 		{
-			return BadRequest(
-				InvalidRequestTitle,
-				$"'initialState' must be a state of case type '{caseType}'."
-			);
+			return BadRequest(InvalidRequestTitle, stateError);
 		}
 
 		var submittedBy =
@@ -387,6 +381,23 @@ public static class CaseEndpoints
 			return TypedResults.Ok(response);
 		}
 		return TypedResults.CreatedAtRoute(response, "GetCaseById", new { id = caseRecord.Id });
+	}
+
+	// The bulk-load fields that depend on the case type: the starting state must
+	// be one of its states, and closure details need a terminal starting state.
+	private static string? IntakeStateError(CaseIntake intake, CaseModuleConfig type, string caseType)
+	{
+		var startState = intake.InitialStateId is { } initialStateId
+			? type.States.FirstOrDefault(s => string.Equals(s.Id, initialStateId, StringComparison.Ordinal))
+			: type.InitialState;
+		if (startState is null)
+		{
+			return $"'initialState' must be a state of case type '{caseType}'.";
+		}
+		var hasClosure = intake.ClosedById is not null || intake.ClosedByName is not null || intake.ClosedAt is not null;
+		return hasClosure && !startState.IsTerminal
+			? "'closedById', 'closedByName' and 'closedAt' are only accepted for a case that starts in a terminal state."
+			: null;
 	}
 
 	private static ProblemHttpResult NationRequired() =>

@@ -196,6 +196,9 @@ public sealed class CaseService : ICaseService
 			OrgId = intake.OrgId,
 			ProducerType = intake.ProducerType,
 			DisplayData = new Dictionary<string, CaseDisplayField>(intake.DisplayData),
+			ClosedById = intake.ClosedById,
+			ClosedByName = intake.ClosedByName,
+			ClosedAt = intake.ClosedAt,
 		};
 
 		// Birth event: the timeline must start at submission rather
@@ -488,6 +491,21 @@ public sealed class CaseService : ICaseService
 		caseRecord.StateId = transition.ToStateId;
 		caseRecord.IsTerminal = TerminalStates.Find(template, transition.ToStateId) is not null;
 		caseRecord.LastModifiedAt = now;
+		if (caseRecord.IsTerminal)
+		{
+			// A closed case is no longer assigned; it keeps who closed it.
+			// The caller is the assignee, so their assigned name stands in for a
+			// missing actor name.
+			caseRecord.ClosedById = ResolveActorUserId(user);
+			caseRecord.ClosedByName = actorName ?? caseRecord.AssignedToName;
+			caseRecord.ClosedAt = now;
+			details["previousAssigneeId"] = caseRecord.AssignedToId;
+			details["previousAssigneeName"] = caseRecord.AssignedToName;
+			caseRecord.AssignedToId = null;
+			caseRecord.AssignedToName = null;
+			caseRecord.AssignedAt = null;
+			caseRecord.AssignedBy = null;
+		}
 		if (decision is { Count: > 0 })
 		{
 			caseRecord.Decision = new Dictionary<string, string>(decision);

@@ -94,5 +94,14 @@ public sealed record CaseListItemResponse(
 	DateTime? AssignedAt = null,
 
 	[property: Description("User id of the caseworker who last changed the assignment.")]
-	string? AssignedBy = null
+	string? AssignedBy = null,
+
+	[property: Description("User id of the caseworker whose action closed the case. A closed case is no longer assigned.")]
+	string? ClosedById = null,
+
+	[property: Description("Name of the caseworker whose action closed the case.")]
+	string? ClosedByName = null,
+
+	[property: Description("When the case was closed (UTC).")]
+	DateTime? ClosedAt = null
 );

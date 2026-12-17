@@ -83,6 +83,18 @@ public sealed class Case
 	public string? AssignedBy { get; set; }
 
 	/// <summary>
+	/// Identifier of the user whose action closed the case; <c>null</c>
+	/// until it is closed. A closed case is no longer assigned to anyone.
+	/// </summary>
+	public string? ClosedById { get; set; }
+
+	/// <summary>Name of the user whose action closed the case; <c>null</c> until it is closed.</summary>
+	public string? ClosedByName { get; set; }
+
+	/// <summary>UTC timestamp the case was closed; <c>null</c> until it is closed.</summary>
+	public DateTime? ClosedAt { get; set; }
+
+	/// <summary>
 	/// Frozen copy of the type's template (states,
 	/// transitions and version) captured at submission time. Used by the
 	/// engine in preference to the live <see cref="CaseModuleConfig"/> so that
