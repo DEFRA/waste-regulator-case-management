@@ -1580,7 +1580,88 @@ public class CaseEndpointsTests
 		item.StateId.Should().Be("approved");
 	}
 
-	private static Case ListedCase(string orgId, string stateId, bool isTerminal, string? producerType = null) =>
+	[Fact]
+	public async Task Get_list_filters_to_cases_assigned_to_others_relative_to_the_caller()
+	{
+		// Arrange
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory(userId: "alice-1");
+		using var client = factory.CreateClient();
+		await factory.SeedAsync(ListedCase(orgId: "org-alice", stateId: "submitted", isTerminal: false, assignedToId: "alice-1"), cancellationToken);
+		await factory.SeedAsync(ListedCase(orgId: "org-bob", stateId: "submitted", isTerminal: false, assignedToId: "bob-2"), cancellationToken);
+		await factory.SeedAsync(ListedCase(orgId: "org-nobody", stateId: "submitted", isTerminal: false), cancellationToken);
+
+		// Act
+		var body = TestAsserts.NotNull(await client.GetFromJsonAsync<CaseListResponse>("/cases?assignedTo=others", cancellationToken));
+
+		// Assert
+		var item = body.Items.Should().ContainSingle().Subject;
+		item.Should().BeEquivalentTo(new { OrgId = "org-bob", AssignedToId = "bob-2" });
+	}
+
+	[Fact]
+	public async Task Get_list_rejects_an_unknown_assignedTo_value_with_400()
+	{
+		// Arrange
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+
+		// Act
+		var response = await client.GetAsync("/cases?assignedTo=everyone", cancellationToken);
+
+		// Assert
+		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+		var problem = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken));
+		using var scope = new AssertionScope();
+		problem.Title.Should().Be("Bad Request");
+		factory.Recording.LastQuery.Should().BeNull();
+	}
+
+	[Theory]
+	[InlineData("self")]
+	[InlineData("others")]
+	public async Task Get_list_rejects_assignedTo_relative_to_the_caller_without_a_user_id(string assignedTo)
+	{
+		// Arrange
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory(userId: null);
+		using var client = factory.CreateClient();
+
+		// Act
+		var response = await client.GetAsync($"/cases?assignedTo=nobody&assignedTo={assignedTo}", cancellationToken);
+
+		// Assert
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+		factory.Recording.LastQuery.Should().BeNull();
+	}
+
+	[Fact]
+	public async Task Get_list_filters_to_unassigned_cases_without_a_user_id()
+	{
+		// Arrange
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory(userId: null);
+		using var client = factory.CreateClient();
+		await factory.SeedAsync(ListedCase(orgId: "org-bob", stateId: "submitted", isTerminal: false, assignedToId: "bob-2"), cancellationToken);
+		await factory.SeedAsync(ListedCase(orgId: "org-nobody", stateId: "submitted", isTerminal: false), cancellationToken);
+
+		// Act
+		var body = TestAsserts.NotNull(await client.GetFromJsonAsync<CaseListResponse>("/cases?assignedTo=nobody", cancellationToken));
+
+		// Assert
+		var item = body.Items.Should().ContainSingle().Subject;
+		item.OrgId.Should().Be("org-nobody");
+	}
+
+	private static Case ListedCase(
+		string orgId,
+		string stateId,
+		bool isTerminal,
+		string? producerType = null,
+		string? assignedToId = null
+	) =>
 		new()
 		{
 			SourceSystemId = Ulid.NewUlid().ToString(),
@@ -1593,6 +1674,7 @@ public class CaseEndpointsTests
 			IsTerminal = isTerminal,
 			SubmittedBy = "test-client",
 			ProducerType = producerType,
+			AssignedToId = assignedToId,
 		};
 
 	[Fact]
@@ -1911,7 +1993,7 @@ public class CaseEndpointsTests
 		using var client = factory.CreateClient();
 
 		var response = await client.GetAsync(
-			"/cases?caseType=re-accreditation&caseType=other-type&stateId=submitted&search=acme&assigneeId=alice-1&unassigned=true&orgId=org-00456&producerType=DIRECT_PRODUCER&producerType=COMPLIANCE_SCHEME&page=2&pageSize=5",
+			"/cases?caseType=re-accreditation&caseType=other-type&stateId=submitted&search=acme&assignedTo=self&assignedTo=nobody&orgId=org-00456&producerType=DIRECT_PRODUCER&producerType=COMPLIANCE_SCHEME&page=2&pageSize=5",
 			cancellationToken
 		);
 		response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -1922,12 +2004,12 @@ public class CaseEndpointsTests
 		captured.CaseTypes.Should().Equal(s_expectedCapturedTypeIds);
 		captured.StateIds.Should().Equal(s_expectedCapturedStateIds);
 		captured.ProducerTypes.Should().Equal(s_expectedCapturedProducerTypes);
+		captured.AssignedTo.Should().Equal(CaseAssignedTo.Self, CaseAssignedTo.Nobody);
 		captured.Should().BeEquivalentTo(
 			new
 			{
+				CallerUserId = "test-user",
 				Search = "acme",
-				AssigneeId = "alice-1",
-				UnassignedOnly = true,
 				OrgId = "org-00456",
 				Page = 2,
 				PageSize = 5,
