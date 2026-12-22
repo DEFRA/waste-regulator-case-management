@@ -39,6 +39,7 @@ public class CaseEndpointsTests
 	private static readonly string[] s_expectedCapturedProducerTypes = ["DIRECT_PRODUCER", "COMPLIANCE_SCHEME"];
 
 	private const string CaseType = "test-type";
+	private const string ReopenableCaseType = "reopenable";
 	private readonly MongoIntegrationFixture _fixture;
 
 	public CaseEndpointsTests(MongoIntegrationFixture fixture) => _fixture = fixture;
@@ -827,6 +828,141 @@ public class CaseEndpointsTests
 		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 		var problem = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken));
 		problem.Detail.Should().Contain("initialState");
+	}
+
+	[Fact]
+	public async Task Post_starts_a_loaded_case_in_the_reopen_workflows_open_state()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+
+		var response = await client.PostAsJsonAsync(
+			"/cases",
+			new
+			{
+				caseType = ReopenableCaseType,
+				sourceSystemId = Ulid.NewUlid().ToString(),
+				completionEvent = CaseTestCompletionEvent.WireBody,
+				nation = "ENGLAND",
+				orgId = "test-org",
+				initialState = "reopened",
+			},
+			cancellationToken
+		);
+
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.Created);
+		var body = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<CaseResponse>(cancellationToken));
+		body.Should().BeEquivalentTo(new
+		{
+			StateId = "reopened",
+			IsTerminal = false,
+			AvailableActions = TestCaseType.ReopenWorkflow().Transitions,
+			AssignedToId = (string?)null,
+			AssignedToName = (string?)null,
+			AssignedAt = (DateTime?)null,
+			AssignedBy = (string?)null,
+		});
+	}
+
+	[Theory]
+	[InlineData("cancelled-after-reopen")]
+	[InlineData("closed-no-change")]
+	public async Task Post_records_the_closure_details_of_a_case_loaded_in_a_closed_reopen_state(string initialState)
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+
+		var response = await client.PostAsJsonAsync(
+			"/cases",
+			new
+			{
+				caseType = ReopenableCaseType,
+				sourceSystemId = Ulid.NewUlid().ToString(),
+				completionEvent = CaseTestCompletionEvent.WireBody,
+				nation = "ENGLAND",
+				orgId = "test-org",
+				initialState,
+				closedById = "user-1",
+				closedByName = "Sam Patel",
+				closedAt = "2025-03-10T09:15:00Z",
+			},
+			cancellationToken
+		);
+
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.Created);
+		var body = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<CaseResponse>(cancellationToken));
+		body.Should().BeEquivalentTo(new
+		{
+			StateId = initialState,
+			IsTerminal = true,
+			AvailableActions = Array.Empty<CaseTransition>(),
+			ClosedById = "user-1",
+			ClosedByName = "Sam Patel",
+			ClosedAt = (DateTime?)new DateTime(2025, 3, 10, 9, 15, 0, DateTimeKind.Utc),
+		});
+	}
+
+	[Fact]
+	public async Task Post_refuses_closure_details_for_a_case_that_starts_in_the_reopen_workflows_open_state()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var sourceSystemId = Ulid.NewUlid().ToString();
+
+		var response = await client.PostAsJsonAsync(
+			"/cases",
+			new
+			{
+				caseType = ReopenableCaseType,
+				sourceSystemId,
+				completionEvent = CaseTestCompletionEvent.WireBody,
+				nation = "ENGLAND",
+				orgId = "test-org",
+				initialState = "reopened",
+				closedById = "user-1",
+			},
+			cancellationToken
+		);
+
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+		var problem = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken));
+		problem.Detail.Should().Be("'closedById', 'closedByName' and 'closedAt' are only accepted for a case that starts in a terminal state.");
+		(await factory.AllItemsAsync(cancellationToken)).Should().NotContain(c => c.SourceSystemId == sourceSystemId);
+	}
+
+	[Theory]
+	[InlineData("unknown")]
+	[InlineData("REOPENED")]
+	public async Task Post_refuses_an_initial_state_that_is_in_neither_workflow_of_the_case_type(string initialState)
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+
+		var response = await client.PostAsJsonAsync(
+			"/cases",
+			new
+			{
+				caseType = ReopenableCaseType,
+				sourceSystemId = Ulid.NewUlid().ToString(),
+				completionEvent = CaseTestCompletionEvent.WireBody,
+				nation = "ENGLAND",
+				orgId = "test-org",
+				initialState,
+			},
+			cancellationToken
+		);
+
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+		var problem = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken));
+		problem.Detail.Should().Be($"'initialState' must be a state of case type '{ReopenableCaseType}'.");
 	}
 
 	[Theory]
@@ -2831,7 +2967,8 @@ public class CaseEndpointsTests
 						CaseType,
 						"Test type",
 						states: _states
-					)
+					),
+					TestCaseType.Reopenable(ReopenableCaseType)
 				);
 			});
 		}

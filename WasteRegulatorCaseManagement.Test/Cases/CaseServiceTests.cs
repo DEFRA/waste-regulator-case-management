@@ -1679,6 +1679,35 @@ public class CaseServiceTests : IAsyncDisposable
 		fetched.DisplayData.Should().Contain("organisationName", new CaseDisplayField("Acme Packaging Ltd", "string"));
 	}
 
+	[Theory]
+	[InlineData("reopened", false)]
+	[InlineData("cancelled-after-reopen", true)]
+	[InlineData("closed-no-change", true)]
+	public async Task Submit_starts_a_case_in_a_reopen_state_unassigned_with_that_states_terminal_flag(
+		string initialStateId,
+		bool isTerminal)
+	{
+		var type = TestCaseType.Reopenable();
+
+		var result = await BuildService(type)
+			.SubmitAsync(
+				type,
+				NewIntake() with { InitialStateId = initialStateId },
+				"test-client",
+				AuditUser(),
+				cancellationToken: TestContext.Current.CancellationToken
+			);
+
+		result.IsSuccess.Should().BeTrue();
+		var fetched = await GetAsync(TestAsserts.NotNull(result.Case).Id);
+		fetched.Should().BeEquivalentTo(new
+		{
+			StateId = initialStateId,
+			IsTerminal = isTerminal,
+			AssignedToId = (string?)null,
+		});
+	}
+
 	[Fact]
 	public async Task Submit_appends_single_case_submitted_audit_entry_in_same_create_call()
 	{

@@ -177,7 +177,7 @@ public sealed class CaseService : ICaseService
 
 		var snapshot = CaseTemplateSnapshot.Capture(type);
 		var initialState = intake.InitialStateId is { } initialStateId
-			? type.States.Single(state => state.Id == initialStateId)
+			? type.AllStates().Single(state => state.Id == initialStateId)
 			: type.InitialState;
 
 		var caseRecord = new Case

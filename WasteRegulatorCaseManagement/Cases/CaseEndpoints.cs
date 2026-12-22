@@ -385,11 +385,12 @@ public static class CaseEndpoints
 	}
 
 	// The bulk-load fields that depend on the case type: the starting state must
-	// be one of its states, and closure details need a terminal starting state.
+	// be one of its states, main or reopen, and closure details need a terminal
+	// starting state.
 	private static string? IntakeStateError(CaseIntake intake, CaseModuleConfig type, string caseType)
 	{
 		var startState = intake.InitialStateId is { } initialStateId
-			? type.States.FirstOrDefault(s => string.Equals(s.Id, initialStateId, StringComparison.Ordinal))
+			? type.AllStates().FirstOrDefault(s => string.Equals(s.Id, initialStateId, StringComparison.Ordinal))
 			: type.InitialState;
 		if (startState is null)
 		{
