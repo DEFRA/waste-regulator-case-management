@@ -29,6 +29,12 @@ public sealed class CaseTemplateSnapshot : ICaseTemplate
 	public required IReadOnlyCollection<CaseTransition> Transitions { get; init; }
 
 	/// <summary>
+	/// The reopen workflow as it was at submission; <see langword="null"/>
+	/// for a case submitted before its type had one.
+	/// </summary>
+	public CaseReopenWorkflow? Reopen { get; init; }
+
+	/// <summary>
 	/// Build a snapshot from a live <see cref="CaseModuleConfig"/>, so the
 	/// snapshot is self-contained and does not need to call the live type
 	/// again later.
@@ -41,7 +47,18 @@ public sealed class CaseTemplateSnapshot : ICaseTemplate
 		{
 			TemplateVersion = type.TemplateVersion,
 			States = type.States.ToList(),
-			Transitions = type.Transitions.ToList()
+			Transitions = type.Transitions.ToList(),
+			Reopen = type.Reopen
 		};
 	}
+
+	/// <summary>This snapshot with <paramref name="reopen"/> as its reopen workflow, not stored.</summary>
+	public CaseTemplateSnapshot WithReopen(CaseReopenWorkflow reopen) =>
+		new()
+		{
+			TemplateVersion = TemplateVersion,
+			States = States,
+			Transitions = Transitions,
+			Reopen = reopen
+		};
 }

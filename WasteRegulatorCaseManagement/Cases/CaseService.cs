@@ -53,6 +53,22 @@ public interface ICaseService
 	);
 
 	/// <summary>
+	/// Reopen a closed case through its case type's reopen workflow: move it
+	/// to the reopened state, clear who closed it and its decision, and
+	/// assign it to the caller. Writes one <c>reopened</c> timeline entry
+	/// with <paramref name="reason"/> and no completion event.
+	/// <paramref name="actorEmail"/> is checked but not stored.
+	/// </summary>
+	Task<CaseActionResult> ReopenAsync(
+		string caseId,
+		string? reason,
+		string? actorName,
+		string? actorEmail,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken = default
+	);
+
+	/// <summary>
 	/// Assign (or re-assign) a case to <paramref name="assigneeId"/>,
 	/// snapshotting <paramref name="assigneeName"/> alongside the id so list
 	/// views do not need a separate user lookup. RA-323: every caseworker
@@ -177,7 +193,7 @@ public sealed class CaseService : ICaseService
 
 		var snapshot = CaseTemplateSnapshot.Capture(type);
 		var initialState = intake.InitialStateId is { } initialStateId
-			? type.States.Single(state => state.Id == initialStateId)
+			? type.AllStates().Single(state => state.Id == initialStateId)
 			: type.InitialState;
 
 		var caseRecord = new Case
@@ -339,8 +355,10 @@ public sealed class CaseService : ICaseService
 		var now = _timeProvider.GetUtcNow().UtcDateTime;
 		ApplyTransition(caseRecord, template, transition, decision, actorName, user, now);
 
+		// A closed state can opt out of the completion event; the case still
+		// closes as usual.
 		CaseCompletionEnvelopeContent? completionContent = null;
-		if (caseRecord.IsTerminal)
+		if (TerminalStates.Find(template, caseRecord.StateId) is { PublishesCompletionEvent: true })
 		{
 			try
 			{
@@ -404,7 +422,7 @@ public sealed class CaseService : ICaseService
 		failure = null;
 
 		var actionTransitions = template
-			.Transitions.Where(t =>
+			.AllTransitions().Where(t =>
 				string.Equals(t.ActionId, actionId, StringComparison.OrdinalIgnoreCase)
 			)
 			.ToList();
@@ -515,6 +533,156 @@ public sealed class CaseService : ICaseService
 			}
 		}
 		AppendTimelineEntry(caseRecord, "state-changed", "Action applied", actorName, user, now, details);
+	}
+
+	public async Task<CaseActionResult> ReopenAsync(
+		string caseId,
+		string? reason,
+		string? actorName,
+		string? actorEmail,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken = default
+	)
+	{
+		// The email is checked like an action's but stored nowhere: a reopen
+		// sends no completion event.
+		var actorFailure = RequireActorIdentity(user)
+			?? RequireCallerNation(user)
+			?? NormaliseActorField(ref actorName, ActorNameLabel, MaxActorNameLength)
+			?? NormaliseActorField(ref actorEmail, "Actor email", MaxActorEmailLength);
+		if (actorFailure is not null)
+		{
+			return actorFailure;
+		}
+
+		var (caseRecord, template, failure) = await LoadAsync(caseId, cancellationToken);
+		if (caseRecord is not null && !CaseNationScope.Includes(user, caseRecord))
+		{
+			return CaseActionResult.Failure(
+				CaseActionFailureCode.CaseNotFound,
+				$"No case exists with id '{caseId}'."
+			);
+		}
+		if (failure is not null)
+		{
+			return failure;
+		}
+
+		ArgumentNullException.ThrowIfNull(caseRecord);
+		ArgumentNullException.ThrowIfNull(template);
+
+		if (!TryResolveReopen(caseId, caseRecord, template, reason, out var reopen, out var trimmedReason, out var reopenFailure))
+		{
+			return reopenFailure;
+		}
+
+		var previousState = caseRecord.StateId;
+		var callerId = ResolveActorUserId(user)
+			?? throw new InvalidOperationException("Actor identity is required to reopen a case.");
+		var now = _timeProvider.GetUtcNow().UtcDateTime;
+		caseRecord.StateId = reopen.ReopenedStateId;
+		caseRecord.IsTerminal = false;
+		caseRecord.ClosedById = null;
+		caseRecord.ClosedByName = null;
+		caseRecord.ClosedAt = null;
+		// The earlier decision stays on the timeline.
+		caseRecord.Decision = null;
+		caseRecord.AssignedToId = callerId;
+		caseRecord.AssignedToName = actorName;
+		caseRecord.AssignedBy = callerId;
+		caseRecord.AssignedAt = now;
+		caseRecord.LastModifiedAt = now;
+		AppendTimelineEntry(
+			caseRecord,
+			"reopened",
+			"Case reopened",
+			actorName,
+			user,
+			now,
+			new()
+			{
+				["fromStateId"] = previousState,
+				["toStateId"] = reopen.ReopenedStateId,
+				["reason"] = trimmedReason,
+			}
+		);
+
+		try
+		{
+			await _persistence.ReplaceAsync(caseRecord, null, cancellationToken);
+		}
+		catch (CaseConcurrencyException)
+		{
+			return ConcurrencyConflict(caseRecord.Id);
+		}
+		_logger.LogInformation(
+			"Case {CaseId} ({CaseType}) reopened from {FromState} to {ToState} by {User}",
+			caseRecord.Id,
+			caseRecord.CaseType,
+			previousState,
+			caseRecord.StateId,
+			DescribeUser(user)
+		);
+
+		return CaseActionResult.Success(caseRecord);
+	}
+
+	// The reopen refusals, in the order an action's are checked: the workflow
+	// is declared, the case is closed, it is closed in a state the workflow
+	// reopens from, and the reason is given.
+	private static bool TryResolveReopen(
+		string caseId,
+		Case caseRecord,
+		ICaseTemplate template,
+		string? reason,
+		[NotNullWhen(true)] out CaseReopenWorkflow? reopen,
+		[NotNullWhen(true)] out string? trimmedReason,
+		[NotNullWhen(false)] out CaseActionResult? failure
+	)
+	{
+		reopen = null;
+		trimmedReason = null;
+		failure = null;
+
+		if (template.Reopen is not { } workflow)
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.UnknownAction,
+				$"Case type '{caseRecord.CaseType}' has no reopen workflow."
+			);
+			return false;
+		}
+
+		if (TerminalStates.Find(template, caseRecord.StateId) is null)
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.InvalidTransition,
+				$"Case {caseId} is open in '{caseRecord.StateId}'; only a closed case can be reopened."
+			);
+			return false;
+		}
+
+		if (!workflow.FromStateIds.Contains(caseRecord.StateId, StringComparer.OrdinalIgnoreCase))
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.TerminalState,
+				$"Case {caseId} is closed in '{caseRecord.StateId}', which cannot be reopened."
+			);
+			return false;
+		}
+
+		if (string.IsNullOrWhiteSpace(reason))
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.MissingDecisionField,
+				"Reopening a case requires a 'reason'."
+			);
+			return false;
+		}
+
+		reopen = workflow;
+		trimmedReason = reason.Trim();
+		return true;
 	}
 
 	public const int MaxBulkAssignCount = 100;
@@ -1197,7 +1365,7 @@ public sealed class CaseService : ICaseService
 		IReadOnlyCollection<CaseTransition> available = isTerminal
 			? Array.Empty<CaseTransition>()
 			: template
-				.Transitions.Where(t =>
+				.AllTransitions().Where(t =>
 					string.Equals(
 						t.FromStateId,
 						caseRecord.StateId,
@@ -1253,10 +1421,21 @@ public sealed class CaseService : ICaseService
 	/// snapshot stored on the case wins so that historical items keep
 	/// their original action set even if the live type has since changed; the
 	/// live type is used only as a fallback for items submitted without a
-	/// snapshot.
+	/// snapshot. A snapshot taken before the type had a reopen workflow takes
+	/// the live type's, so cases submitted before it can be reopened.
 	/// </summary>
-	private ICaseTemplate? ResolveTemplate(Case caseRecord) =>
-		caseRecord.TemplateSnapshot ?? (ICaseTemplate?)_registry.Find(caseRecord.CaseType);
+	private ICaseTemplate? ResolveTemplate(Case caseRecord)
+	{
+		var live = _registry.Find(caseRecord.CaseType);
+		if (caseRecord.TemplateSnapshot is not { } snapshot)
+		{
+			return live;
+		}
+
+		return snapshot.Reopen is null && live?.Reopen is { } liveReopen
+			? snapshot.WithReopen(liveReopen)
+			: snapshot;
+	}
 
 	/// <summary>
 	/// Refuse assignment and unassignment of a concluded case. They are the

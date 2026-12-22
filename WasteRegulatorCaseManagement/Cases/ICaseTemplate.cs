@@ -17,4 +17,7 @@ public interface ICaseTemplate
 
 	/// <summary>Allowed transitions across <see cref="States"/>.</summary>
 	IReadOnlyCollection<CaseTransition> Transitions { get; }
+
+	/// <summary>The reopen workflow, or <see langword="null"/> when the template has none.</summary>
+	CaseReopenWorkflow? Reopen { get; }
 }

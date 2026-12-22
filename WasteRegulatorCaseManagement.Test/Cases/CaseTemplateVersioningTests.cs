@@ -175,6 +175,113 @@ public class CaseTemplateVersioningTests
 		projection.AvailableActions.Should().BeEmpty();
 	}
 
+	[Fact]
+	public void Capture_freezes_the_reopen_workflow()
+	{
+		var type = TestCaseType.Reopenable();
+
+		var snapshot = CaseTemplateSnapshot.Capture(type);
+
+		snapshot.Reopen.Should().BeEquivalentTo(type.Reopen);
+	}
+
+	[Fact]
+	public void Project_offers_only_the_reopen_actions_to_a_reopened_case()
+	{
+		var type = TestCaseType.Reopenable();
+		var caseRecord = CaseIn("reopened", CaseTemplateSnapshot.Capture(type));
+
+		var projection = BuildService(type).Project(caseRecord);
+
+		projection.AvailableActions.Select(action => action.ActionId).Should().Equal("cancel", "close-no-change");
+	}
+
+	[Fact]
+	public void Project_offers_no_actions_to_a_case_closed_in_a_reopen_state()
+	{
+		var type = TestCaseType.Reopenable();
+		var caseRecord = CaseIn("cancelled-after-reopen", CaseTemplateSnapshot.Capture(type));
+
+		var projection = BuildService(type).Project(caseRecord);
+
+		projection.AvailableActions.Should().BeEmpty();
+	}
+
+	[Fact]
+	public void Project_uses_the_live_reopen_workflow_when_the_snapshot_predates_it()
+	{
+		// The case was created before its type had a reopen workflow.
+		var live = TestCaseType.Reopenable();
+		var caseRecord = CaseIn("reopened", PreReopenSnapshot());
+
+		var projection = BuildService(live).Project(caseRecord);
+
+		using var scope = new AssertionScope();
+		projection.TemplateVersion.Should().Be("v1");
+		projection.AvailableActions.Select(action => action.ActionId).Should().Equal("cancel", "close-no-change");
+	}
+
+	[Fact]
+	public void Project_uses_the_snapshot_reopen_workflow_in_preference_to_the_live_one()
+	{
+		var snapshot = CaseTemplateSnapshot.Capture(TestCaseType.Reopenable());
+		var live = TestCaseType.Reopenable(reopen: TestCaseType.ReopenWorkflow(
+			transitions: [new CaseTransition("close-no-change", "Close with no change", "reopened", "closed-no-change")]));
+		var caseRecord = CaseIn("reopened", snapshot);
+
+		var projection = BuildService(live).Project(caseRecord);
+
+		projection.AvailableActions.Select(action => action.ActionId).Should().Equal("cancel", "close-no-change");
+	}
+
+	[Fact]
+	public async Task ApplyAction_closes_a_reopened_case_with_a_pre_reopen_snapshot_in_a_reopen_state()
+	{
+		var caseRecord = CaseIn("reopened", PreReopenSnapshot(), id: Ulid.NewUlid().ToString());
+		caseRecord.AssignedToId = TestCaseworkerClaims.UserId;
+		_persistence.GetByIdAsync(caseRecord.Id, Arg.Any<CancellationToken>()).Returns(caseRecord);
+
+		var result = await BuildService(TestCaseType.Reopenable()).ApplyActionAsync(
+			caseRecord.Id,
+			"close-no-change",
+			new Dictionary<string, string> { ["reason"] = "Nothing to change" },
+			TestCaseworkerClaims.UserName,
+			TestCaseworkerClaims.UserEmail,
+			User(),
+			TestContext.Current.CancellationToken);
+
+		using var scope = new AssertionScope();
+		result.IsSuccess.Should().BeTrue();
+		caseRecord.StateId.Should().Be("closed-no-change");
+		caseRecord.IsTerminal.Should().BeTrue();
+		caseRecord.ClosedById.Should().Be(TestCaseworkerClaims.UserId);
+		caseRecord.AssignedToId.Should().BeNull();
+		caseRecord.TemplateSnapshot!.Reopen.Should().BeNull();
+	}
+
+	private static CaseTemplateSnapshot PreReopenSnapshot() =>
+		CaseTemplateSnapshot.Capture(TestCaseType.Create(
+			CaseType,
+			"Reopenable",
+			states: TestCaseType.ReopenableStates,
+			transitions: TestCaseType.ReopenableTransitions));
+
+	private static Case CaseIn(string stateId, CaseTemplateSnapshot snapshot, string? id = null) =>
+		new()
+		{
+			Id = id ?? Ulid.NewUlid().ToString(),
+			SourceSystemId = Ulid.NewUlid().ToString(),
+			CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
+			Nation = "ENGLAND",
+			OrgId = "test-org",
+			CaseType = "reopenable",
+			StateId = stateId,
+			SubmittedAt = Now,
+			LastModifiedAt = Now,
+			TemplateSnapshot = snapshot,
+			TemplateVersion = snapshot.TemplateVersion
+		};
+
 	private CaseService BuildService(CaseModuleConfig type) =>
 		new(new CaseRegistry([type]), _persistence, NullLogger<CaseService>.Instance);
 

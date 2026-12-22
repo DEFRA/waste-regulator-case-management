@@ -17,6 +17,7 @@ public static class AnalyticsEventVocabulary
 		"assigned",
 		"unassigned",
 		"note-added",
+		"reopened",
 		"callback-failed",
 	];
 

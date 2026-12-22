@@ -148,6 +148,74 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 	}
 
 	[Fact]
+	public async Task GetByIdAsync_round_trips_a_snapshot_with_a_reopen_workflow()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var now = _time.GetUtcNow().UtcDateTime;
+		var snapshot = CaseTemplateSnapshot.Capture(TestCaseType.Reopenable());
+		var caseRecord = new Case
+		{
+			SourceSystemId = Ulid.NewUlid().ToString(),
+			CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
+			Nation = "ENGLAND",
+			OrgId = "test-org",
+			CaseType = "reopenable",
+			StateId = "submitted",
+			SubmittedAt = now,
+			LastModifiedAt = now,
+			TemplateSnapshot = snapshot,
+			TemplateVersion = snapshot.TemplateVersion,
+			Timeline = { CreatedEntry(now) },
+		};
+
+		await _persistence.CreateAsync(caseRecord, ct);
+
+		var fetched = await _persistence.GetByIdAsync(caseRecord.Id, ct);
+		TestAsserts.NotNull(fetched).TemplateSnapshot.Should().BeEquivalentTo(snapshot);
+	}
+
+	[Fact]
+	public async Task GetByIdAsync_reads_a_snapshot_state_without_publishesCompletionEvent_as_publishing()
+	{
+		// A snapshot frozen before states had the field.
+		var ct = TestContext.Current.CancellationToken;
+		var now = _time.GetUtcNow().UtcDateTime;
+		var id = Ulid.NewUlid().ToString();
+		await _clientFactory
+			.GetCollection<BsonDocument>("cases")
+			.InsertOneAsync(
+				new BsonDocument
+				{
+					["_id"] = id,
+					["caseType"] = "re-accreditation",
+					["stateId"] = "submitted",
+					["submittedAt"] = new BsonDateTime(now),
+					["lastModifiedAt"] = new BsonDateTime(now),
+					["templateVersion"] = "1",
+					["version"] = 0,
+					["templateSnapshot"] = new BsonDocument
+					{
+						["templateVersion"] = "1",
+						["states"] = new BsonArray
+						{
+							new BsonDocument { ["_id"] = "submitted", ["displayName"] = "Submitted", ["isTerminal"] = false },
+							new BsonDocument { ["_id"] = "approved", ["displayName"] = "Approved", ["isTerminal"] = true },
+						},
+						["transitions"] = new BsonArray(),
+					},
+				},
+				cancellationToken: ct);
+
+		var fetched = await _persistence.GetByIdAsync(id, ct);
+
+		TestAsserts.NotNull(TestAsserts.NotNull(fetched).TemplateSnapshot).States.Should().BeEquivalentTo(
+			[
+				new CaseState("submitted", "Submitted", PublishesCompletionEvent: true),
+				new CaseState("approved", "Approved", IsTerminal: true, PublishesCompletionEvent: true),
+			]);
+	}
+
+	[Fact]
 	public async Task DefineIndexes_creates_the_documented_indexes_on_startup()
 	{
 		// Arrange
@@ -734,5 +802,6 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 		ArgumentNullException.ThrowIfNull(fetched.TemplateSnapshot);
 		fetched.TemplateSnapshot.States.Should().ContainSingle(s => s.Id == "submitted")
 			.Which.DisplayName.Should().Be("Submitted");
+		fetched.TemplateSnapshot.Reopen.Should().BeNull();
 	}
 }
