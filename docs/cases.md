@@ -16,9 +16,10 @@ Defined in `WasteRegulatorCaseManagement/Cases/`:
 
 | Type | Purpose |
 | --- | --- |
-| `CaseState` | Identifier + display name for a state. `IsTerminal` marks completion states (e.g. accepted/cancelled). |
+| `CaseState` | Identifier + display name for a state. `IsTerminal` marks completion states (e.g. accepted/cancelled). `PublishesCompletionEvent` (default `true`) says whether closing a case into a terminal state publishes its completion event. |
 | `CaseTransition` | A named action (`accept`, `cancel`) that moves a case from one state to another. |
-| `CaseModuleConfig` | A case type: `CaseType`, `DisplayName`, `TemplateVersion`, `InitialStateId`, `States`, `Transitions` and `CallbackMappings`. Stored in the `caseModuleConfig` collection with the case type as its id. |
+| `CaseModuleConfig` | A case type: `CaseType`, `DisplayName`, `TemplateVersion`, `InitialStateId`, `States`, `Transitions`, the optional `Reopen` workflow and `CallbackMappings`. Stored in the `caseModuleConfig` collection with the case type as its id. |
+| `CaseReopenWorkflow` | A case type's reopen workflow: `FromStateIds`, `ReopenedStateId`, `States` and `Transitions` (see [Reopen workflow](#reopen-workflow)). |
 | `CaseModuleConfigLoader` | Startup hosted service: writes the configurations embedded under `Cases/CaseModuleConfigs/` to the database, then loads every case type in the database into the registry. |
 | `CaseRegistry` | Lookup of every loaded case type. |
 | `ICaseService` | Framework service object that drives state transitions. Resolves the case, validates the request against the type, calls back the source system when a case concludes, persists the change and appends a timeline entry. |
@@ -38,12 +39,13 @@ are mounted by `MapCaseFrameworkEndpoints()`:
 | Method | Route | Description |
 | --- | --- | --- |
 | `POST` | `/cases` | Submit a new case. Body: `{ "caseType", "sourceSystemId", "completionEvent", "nation", "orgId", "producerType"?, "displayData"? }` — see below. The `caseType` must be a case type in `caseModuleConfig`; the server stamps the case with the type's `InitialState`, the caller's CDP client id and a server-side timestamp. Returns `201 Created` with `Location: /cases/{id}`; a `sourceSystemId` that already has a case of that `caseType` returns that case with `200 OK` and `X-Idempotent-Replay: true`. |
-| `GET` | `/cases/search` | Search the caller's nation by organisation name or organisation ID. `search` is required and matched partially, ignoring case, against `displayData.organisationName` and `displayData.organisationReference`. Optional filters: `caseType` (repeatable), `producerType` (repeatable), `relevantYear` (obligation year from display data). Optional ordering: `sort=date` (the default, and the only order search supports) sorts by `submittedAt`, with `dir=asc` or `dir=desc` (default `desc`). Nation comes from the caller's `user:nation` claim. Same paged envelope as `GET /cases`. |
+| `GET` | `/cases/search` | Search the caller's nation by organisation name or organisation ID. `search` is required and matched partially, ignoring case, against `displayData.organisationName` and `displayData.organisationReference`. Optional filters: `caseType` (repeatable), `producerType` (repeatable), `relevantYear` (obligation year from display data). Optional ordering: `sort=date` (the default, and the only order search supports) sorts by `submittedAt`, with `dir=asc` or `dir=desc` (default `desc`). Nation comes from the caller's `user:nation` claim. Returns cases in any state, including the reopen states, each with the actions its state allows (`availableActions`). Same paged envelope as `GET /cases`. |
 | `GET` | `/cases/{id}` | Fetch a single case by id, projected with the actions its current state allows (`availableActions`). They do not depend on the caller: only the case's assignee can apply them. |
 | `GET` | `/cases` | List persisted cases (with the same projection), newest first, with filter / search / pagination per RA-93. Query string parameters: `caseType` (repeatable), `stateId` (repeatable), `search` (matched against the start of the case id), `sort` and `dir` (see [Sorting the list](#sorting-the-list)), `page` (1-based, default 1), `pageSize` (default 20, capped at 100). Returns a paged envelope: `{ items, totalCount, page, pageSize }`. |
 | `POST` | `/cases/{id}/actions/{actionId}` | Invoke a named action declared by the type's transitions, with an optional body `{ "decision": { field: string }, "actorName", "actorEmail" }` (see below). `409` if the case is in a terminal state, or is not assigned to the caller (title `Not assigned to caller`); `400` for unknown actions, transitions whose from-state does not match, and a decision missing a field the transition requires. |
+| `POST` | `/cases/{id}/reopen` | Reopen a closed case through its case type's reopen workflow, with a body `{ "reason", "actorName", "actorEmail" }`. See [Reopening a case](#reopening-a-case). |
 
-All three endpoints require authentication via the CDP client id
+These endpoints require authentication via the CDP client id
 header (`x-cdp-client-id`) per RA-89/RA-85b.
 
 ### Intake fields
@@ -56,12 +58,12 @@ Only the Case Intake Processor may create cases: `POST /cases` requires the
 | Field | Required | Notes |
 | --- | --- | --- |
 | `sourceSystemId` | Yes | Immutable reference to the submission in the source system. Unique per case type: one case of a type per submission. |
-| `completionEvent` | Yes | Immutable `{ "eventType": string, "payload": object }` template used to build the SNS completion message when the case first enters a terminal state. String values may use `{{actor.*}}`, `{{decision.*}}` and `{{state.*}}` placeholders (see below). |
+| `completionEvent` | Yes | Immutable `{ "eventType": string, "payload": object }` template used to build the SNS completion message when an action moves the case into a terminal state that publishes one (see [Completion events](#completion-events)). String values may use `{{actor.*}}`, `{{decision.*}}` and `{{state.*}}` placeholders (see below). |
 | `nation` | Yes | `ENGLAND`, `WALES`, `SCOTLAND` or `N_IRELAND`. |
 | `orgId` | Yes | The submitting organisation's id in the source system. |
 | `producerType` | No | Stored and returned uninterpreted (for CSoC, `DIRECT_PRODUCER` or `COMPLIANCE_SCHEME`). |
 | `displayData` | No | Map of field name to `{ "value": string, "type": "string" \| "number" \| "date" \| "boolean" }`, rendered by the caseworker dashboard. Stored and returned without interpretation. |
-| `initialState` | No | Bulk load of existing submissions only: start the case in this state of its case type instead of the initial state, so already-decided cases arrive decided. |
+| `initialState` | No | Bulk load of existing submissions only: start the case in this state of its case type instead of the initial state, so already-decided cases arrive decided. Any of the type's main or reopen states, such as CSoC `REOPENED`, `CANCELLED_AFTER_REOPEN` or `CLOSED_NO_CHANGE`; any other value returns `400`. A case started in the reopened state is open and not assigned. |
 | `createdAt` | No | Bulk load only: ISO 8601 submission time to keep as `submittedAt`, preserving queue order. |
 | `closedById` / `closedByName` / `closedAt` | No | Bulk load only: who closed the case in the source system and when, kept as `ClosedById` / `ClosedByName` / `ClosedAt`. Only accepted when the case starts in a terminal state, otherwise `400`. Each can be left out; a blank `closedById` or `closedByName` counts as missing. Leave `closedAt` out when it is not known: it must be a valid date-time. |
 
@@ -73,23 +75,33 @@ content: anything else a caseworker needs is fetched from the source system.
 A transition can list `requiredDecisionFields` in its case type
 configuration; the action is refused with `400` unless the request's
 `decision` supplies each of them as a non-blank string. CSoC `cancel`
-requires `reason`:
+(from `SUBMITTED` or `REOPENED`) and `close-no-change` require `reason`:
 
 ```json
 { "decision": { "reason": "Submitted against the wrong obligation year." } }
 ```
 
 The decision is stored on the case as `decision` and on the action's
-`state-changed` timeline entry as `decision.<field>` details.
+`state-changed` timeline entry as `decision.<field>` details. Reopening the
+case clears `decision`; the earlier decision stays on the timeline.
 
 ### Completion events
 
-When an action moves a case into a terminal state for the first time, the
-service renders the stored `completionEvent.payload` template and writes a
+When an action moves a case into a terminal state, the service renders
+the stored `completionEvent.payload` template and writes a
 **completion envelope** on the `state-changed` audit event in the same Mongo
 transaction as the case update ([ADR-0012](adr/0012-case-completion-events.md)).
 A background processor then publishes the envelope to the completion SNS topic
-(`CaseCompletionEventProcessor:TopicArn`).
+(`CaseCompletionEventProcessor:TopicArn`). A reopened case that is closed
+again publishes again: CSoC `cancel` from `REOPENED` sends the same event
+as any cancel, with `stateId: CANCELLED_AFTER_REOPEN` and `status: Cancelled`.
+
+A terminal state with `"publishesCompletionEvent": false` opts out: the
+action closes the case exactly as usual (closure fields set, assignee
+cleared, `state-changed` timeline entry and audit event), but no completion
+envelope is written, so nothing is sent to the source system. CSoC
+`CLOSED_NO_CHANGE` is such a state: the CSoC stays accepted in Waste
+Obligations. Reopening a case never sends a completion event.
 
 Placeholders in string values are filled from the acting user (`{{actor.id}}`
 from the `x-cdp-user-id` header, and `{{actor.email}}` and `{{actor.name}}`
@@ -154,18 +166,132 @@ for example `CSoC.json`:
   "transitions": [
     { "actionId": "accept", "displayName": "Accept", "fromStateId": "SUBMITTED", "toStateId": "ACCEPTED" },
     { "actionId": "cancel", "displayName": "Cancel", "fromStateId": "SUBMITTED", "toStateId": "CANCELLED", "requiredDecisionFields": ["reason"] }
-  ]
+  ],
+  "reopen": {
+    "fromStateIds": ["ACCEPTED", "CLOSED_NO_CHANGE"],
+    "reopenedStateId": "REOPENED",
+    "states": [
+      { "id": "REOPENED", "displayName": "Reopened" },
+      { "id": "CANCELLED_AFTER_REOPEN", "displayName": "Cancelled", "isTerminal": true },
+      { "id": "CLOSED_NO_CHANGE", "displayName": "Closed with no change", "isTerminal": true, "publishesCompletionEvent": false }
+    ],
+    "transitions": [
+      { "actionId": "cancel", "displayName": "Cancel", "fromStateId": "REOPENED", "toStateId": "CANCELLED_AFTER_REOPEN", "requiredDecisionFields": ["reason"] },
+      { "actionId": "close-no-change", "displayName": "Close with no change", "fromStateId": "REOPENED", "toStateId": "CLOSED_NO_CHANGE", "requiredDecisionFields": ["reason"] }
+    ]
+  }
 }
 ```
+
+`reopen` is optional (see [Reopen workflow](#reopen-workflow)), and so is
+`publishesCompletionEvent` on a state, which defaults to `true`.
 
 Every file in the folder is embedded in the assembly and written to
 `caseModuleConfig` at startup, replacing the stored copy, so a deployment
 carries its case types with it. Startup fails if the initial state or a
-transition names a state the file does not declare. The order of `states` is
-the order `sort=status` lists cases in, so for CSoC `asc` is submitted (shown to
-regulators as Pending), cancelled, accepted, and `desc` is the reverse. Change
-`templateVersion` whenever a change would render existing cases
+transition names a state the file does not declare: the initial state and
+the main transitions use the main `states`. The order of the states is the
+order `sort=status` lists cases in (see [Sorting the list](#sorting-the-list)).
+Change `templateVersion` whenever a change would render existing cases
 inconsistently (see below).
+
+## Reopen workflow
+
+A case type can declare a reopen workflow in `reopen`, next to its main
+workflow. A case type without one can't be reopened. The workflow is
+separate from the main one: a reopened case offers only the reopen
+workflow's actions.
+
+| Field | Meaning |
+| --- | --- |
+| `reopen.fromStateIds` | The closed states a case can be reopened from |
+| `reopen.reopenedStateId` | The open state a case moves to when it is reopened |
+| `reopen.states` | The states used only by reopened cases |
+| `reopen.transitions` | The actions a reopened case offers and the state each one moves it to |
+
+The engine treats the reopen states and actions as states and actions of
+the case type everywhere, after the main ones: the intake starting state,
+terminal checks, available actions, the completion event and `sort=status`.
+
+Startup fails, as for the main workflow, when:
+
+- `reopen` leaves out `fromStateIds`, `states` or `transitions`.
+- A state id is declared more than once across the main and reopen states
+  (ignoring case).
+- A `fromStateIds` entry is not a declared state, main or reopen, or is not
+  terminal.
+- `reopenedStateId` is not one of the reopen states, or is terminal.
+- A reopen transition moves from or to a state that is not a reopen state.
+
+### CSoC reopen states
+
+An accepted CSoC case can be reopened, and so can one closed with no change.
+A cancelled one can't.
+
+| State | Closed? | Sends a completion event? | Meaning |
+| --- | --- | --- | --- |
+| `REOPENED` | No | — | Reopened and waiting for a decision |
+| `CANCELLED_AFTER_REOPEN` | Yes | Yes, `status: Cancelled` | The CSoC was cancelled after being reopened |
+| `CLOSED_NO_CHANGE` | Yes | No | Closed with no change. The CSoC stays accepted |
+
+| Action | From | To | Needs |
+| --- | --- | --- | --- |
+| `cancel` | `REOPENED` | `CANCELLED_AFTER_REOPEN` | `reason` |
+| `close-no-change` | `REOPENED` | `CLOSED_NO_CHANGE` | `reason` |
+
+These actions are applied through `POST /cases/{id}/actions/{actionId}`
+like any other: only the case's assignee can apply them, and `accept` on a
+reopened case is refused with `400`. Closing it sets the closure
+fields and unassigns it, as for any action that completes a case.
+
+### Reopening a case
+
+```
+POST /cases/{id}/reopen
+  Body: { "reason": "<why>", "actorName": "<display name>", "actorEmail": "<email>" }
+  Authorization: a caseworker in the case's nation.
+```
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `reason` | Yes | Why the case is reopened. Trimmed; blank counts as missing. Recorded on the `reopened` timeline entry only. |
+| `actorName` | No | The caseworker's name, recorded on the timeline and as the assignee name. Trimmed, at most 256 characters. |
+| `actorEmail` | No | The caseworker's email. Trimmed, at most 320 characters. Checked but not stored. |
+
+Any caseworker in the case's nation can reopen it: a closed case has no
+assignee, so there is no assignee check. A reopen, in one save:
+
+- moves the case to `reopenedStateId` (CSoC `REOPENED`), so it is open again;
+- clears `closedById`, `closedByName`, `closedAt` and `decision`; the
+  earlier closure and decision stay on the timeline;
+- assigns the case to the caller: `assignedToId` and `assignedBy` are the
+  caller's `user:id`, `assignedToName` is `actorName`, `assignedAt` is now;
+- appends one `reopened` timeline entry ("Case reopened") with
+  `fromStateId`, `toStateId` and `reason`, and no separate `assigned` entry;
+- sends nothing to the source system: no completion envelope is written.
+
+It returns `200 OK` with the reopened case, its `availableActions` being the
+reopen workflow's actions from the reopened state. A case closed in
+`CLOSED_NO_CHANGE` can be reopened again.
+
+| Status | When |
+| --- | --- |
+| `200` | Reopened |
+| `400` | The case is open; its case type has no reopen workflow; `reason` is missing or blank; `actorName` or `actorEmail` is too long; the body is not a reopen request |
+| `401` | No `x-cdp-user-id` (`user:id` claim) |
+| `403` | No `x-cdp-user-nation` (`user:nation` claim) |
+| `404` | No such case, or the case is in another nation |
+| `409` | The case is closed in a state `fromStateIds` does not list (CSoC `CANCELLED` or `CANCELLED_AFTER_REOPEN`); or a concurrent change, so two simultaneous reopens reopen the case once |
+
+A refused reopen leaves the case unchanged and writes no timeline entry.
+
+### Cases created before a reopen workflow
+
+A new case freezes the case type's `reopen` in its template snapshot, like
+its states and transitions (see [Engine resolution](#engine-resolution)). A
+case whose snapshot has no `reopen`, because it was created before its case
+type had one, uses the live case type's reopen workflow, so it can be
+reopened, and then closed, in the same way.
 
 ## Template versioning (RA-94)
 
@@ -178,7 +304,8 @@ submission**.
 ### Wiring
 
 `ICaseTemplate` is the slice of `CaseModuleConfig` the engine actually
-needs at runtime: `States`, `Transitions` and a `TemplateVersion` string.
+needs at runtime: `States`, `Transitions`, the optional `Reopen` workflow
+and a `TemplateVersion` string.
 
 `CaseTemplateSnapshot` is a sealed, frozen `ICaseTemplate` copied from a
 live `CaseModuleConfig` via `CaseTemplateSnapshot.Capture(type)`.
@@ -199,10 +326,16 @@ Both are populated by `POST /cases` before the envelope is persisted.
 `CaseService.ResolveTemplate(caseRecord)` returns the case's
 `TemplateSnapshot` if present, otherwise it falls back to the live
 `CaseModuleConfig` from the registry. Every engine operation — action validation,
-projection of available actions — runs
+projection of available actions, reopening — runs
 against the resolved template, never the live type. As a result, shipping
 v2 of a type cannot retroactively change the rules under which an in-flight
 v1 case was being progressed.
+
+The one exception is the reopen workflow. A snapshot captures the type's
+`reopen` along with its states and transitions, and a case whose snapshot
+has one keeps it. A snapshot with no `reopen`, taken before the type had
+one, is resolved with the live type's `reopen` added, without storing it,
+so cases created before the reopen workflow can be reopened.
 
 ### Wire format
 
@@ -225,7 +358,10 @@ An action that completes a case (moves it to a terminal state) also
 unassigns it: the assignee fields are cleared, and the case records who
 closed it and when (`closedById`, `closedByName`, `closedAt`).
 The previous assignee is kept on that `state-changed` timeline entry. A
-closed case cannot be assigned or unassigned again.
+closed case cannot be assigned or unassigned again unless it is reopened:
+a reopen assigns it to the caller (see [Reopening a case](#reopening-a-case)),
+and a reopened case can then be assigned, unassigned and reassigned like
+any open case.
 
 The assignee's id and name come from the caller, which holds the
 caseworker list. This service does not check them against the Accounts
@@ -260,7 +396,8 @@ trust contract — see ADR-0005.
   a substitute: a note added later moves it.
 
 An action sets the `Closed*` fields; a case created already closed (such as
-a migrated one) gets them from the bulk load, or leaves them null.
+a migrated one) gets them from the bulk load, or leaves them null. A reopen
+clears them.
 
 The Mongo collection has an `assigneeAndSubmitted` index for the common
 "my work" / "unassigned" list queries.
@@ -288,6 +425,20 @@ A case closed by an action has no assignee, so `assignedTo=self` and
 returns closed cases too unless `isTerminal=false` is also supplied. Cases
 closed before this behaviour keep their assignee.
 
+The reopen states are states like any other on the list, with no new
+filters:
+
+- `stateId` takes any main or reopen state. `stateId=REOPENED` returns only
+  reopened cases; `stateId=REOPENED&stateId=CANCELLED_AFTER_REOPEN&stateId=CLOSED_NO_CHANGE`
+  returns every case in the reopen workflow, including ones the bulk load
+  created there.
+- A reopened case is open, so `isTerminal=false` returns it, and so do
+  `assignedTo=self` / `others` once it is assigned (a reopen assigns it to
+  the caller) and `assignedTo=nobody` when it has been unassigned. A case
+  closed after being reopened, in `CANCELLED_AFTER_REOPEN` or
+  `CLOSED_NO_CHANGE`, is returned by `isTerminal=true`.
+- A reopened case's `availableActions` are the reopen workflow's actions.
+
 ### Sorting the list
 
 `GET /cases` is newest submitted first unless `sort` says otherwise:
@@ -296,7 +447,7 @@ closed before this behaviour keep their assignee.
 | --- | --- | --- |
 | `name` | `displayData.organisationName.value`, ignoring case and accents | `asc` |
 | `date` | `submittedAt` | `desc` |
-| `status` | the case type's states, in the order the case type declares them | `asc` |
+| `status` | the case type's main states and then its reopen states, each in the order the case type declares them | `asc` |
 | `assignee` | `assignedToName`, ignoring case and accents | `asc` |
 
 `dir` is `asc` or `desc`. Both parameters ignore case and surrounding spaces.
@@ -306,6 +457,10 @@ in either direction. Under every sort but `date`, ties are broken by
 `submittedAt`, then by id, whatever `dir` is: newest first when listing only
 concluded cases (`isTerminal=true`), otherwise oldest first. Ties under `date`
 are broken by id. Either way paging is stable.
+
+For CSoC, `status` ascending is `SUBMITTED` (shown to regulators as Pending),
+`CANCELLED`, `ACCEPTED`, `REOPENED`, `CANCELLED_AFTER_REOPEN`,
+`CLOSED_NO_CHANGE`, and descending is the reverse.
 
 Closing a case unassigns it, so `assignee` breaks ties by `closedByName` before
 submission time. It ignores case and accents and follows `dir`, with cases that
@@ -420,7 +575,13 @@ is sent gzip-compressed and base64-encoded with a `Content-Encoding:
 gzip+base64` attribute. Delivery is at least once, so consumers de-duplicate
 on `eventId`.
 
-Terminal `state-changed` audit events may also carry a `completionEnvelope`.
+A reopen writes one `reopened` audit event, published to the analytics
+topic like the others (`reopened` is one of the event types in
+`AnalyticsEventVocabulary`, the ones the topic accepts). It carries no
+completion envelope.
+
+Terminal `state-changed` audit events may also carry a `completionEnvelope`
+(not those into a state with `publishesCompletionEvent: false`).
 When `CaseCompletionEventProcessor:ProcessingEnabled` is true, a separate
 processor publishes only those events (filtered by the presence of
 `completionEnvelope`) to `CaseCompletionEventProcessor:TopicArn` under
@@ -429,7 +590,7 @@ processor publishes only those events (filtered by the presence of
 ### Mechanism
 
 Every state-changing engine call (`SubmitAsync`,
-`ApplyActionAsync`, `AssignAsync`, `AssignManyAsync`, `UnassignAsync`, `UnassignManyAsync`, `AddNoteAsync`)
+`ApplyActionAsync`, `ReopenAsync`, `AssignAsync`, `AssignManyAsync`, `UnassignAsync`, `UnassignManyAsync`, `AddNoteAsync`)
 automatically appends a `CaseTimelineEntry` to `Case.Timeline` on
 success. The framework owns this, so every case type has an identical audit
 trail. The submission entry
@@ -445,9 +606,9 @@ the case document. An entry carries:
 | Field | Purpose |
 | --- | --- |
 | `Id` | Server-generated ULID. |
-| `Action` | Stable machine id of the action: `case-created`, `state-changed`, `assigned`, `unassigned`, `note-added`, `callback-failed`. |
+| `Action` | Stable machine id of the action: `case-created`, `state-changed`, `reopened`, `assigned`, `unassigned`, `note-added`, `callback-failed`. |
 | `ActionDisplayName` | Human-readable description (e.g. `Note added`). |
-| `Details` | `Dictionary<string, string?>` of contextual fields per action: `caseType`/`stateId`/`templateVersion` (submission); `actionId`/`actionDisplayName`/`fromStateId`/`toStateId`, plus `previousAssigneeId`/`previousAssigneeName` when the action completes the case; `assigneeId`/`assigneeName`/`previousAssigneeId`/`previousAssigneeName` (unassigned); `text` (note); `actionId`/`toStateId`/`reason` (callback failed). |
+| `Details` | `Dictionary<string, string?>` of contextual fields per action: `caseType`/`stateId`/`templateVersion` (submission); `actionId`/`actionDisplayName`/`fromStateId`/`toStateId`, plus `previousAssigneeId`/`previousAssigneeName` when the action completes the case; `fromStateId`/`toStateId`/`reason` (reopened); `assigneeId`/`assigneeName`/`previousAssigneeId`/`previousAssigneeName` (unassigned); `text` (note); `actionId`/`toStateId`/`reason` (callback failed). |
 | `PerformedAt` | UTC timestamp from the injected `TimeProvider`. |
 | `PerformedById` | Snapshot of the actor's user id (`user:id` claim, required — mutations without it are rejected with 401). |
 | `PerformedByName` | Snapshot of the actor's display name (the request's `actorName`) at write time. |

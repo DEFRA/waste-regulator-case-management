@@ -1,3 +1,4 @@
+using AwesomeAssertions.Execution;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -138,6 +139,30 @@ public sealed class AnalyticsAuditEventProcessorTests : IAsyncDisposable
 					AttemptCount = 1,
 				}
 			);
+	}
+
+	[Fact]
+	public async Task ProcessBatch_publishes_a_reopened_event_and_marks_it_dispatched()
+	{
+		// Arrange
+		var cancellationToken = TestContext.Current.CancellationToken;
+		var reopened = AuditEventWith(sequence: 1, dispatches: [], eventType: "reopened");
+		await AuditEvents.InsertOneAsync(reopened, cancellationToken: cancellationToken);
+
+		// Act
+		await _processor.ProcessBatch(cancellationToken);
+
+		// Assert
+		using var scope = new AssertionScope();
+		_sender.SentEvents.Should().ContainSingle()
+			.Which.Should().BeEquivalentTo(new { reopened.EventId, EventType = "reopened" });
+		var stored = await AuditEvents.Find(e => e.EventId == reopened.EventId).SingleAsync(cancellationToken);
+		stored.Dispatches[Analytics].Should().BeEquivalentTo(new AuditEventDispatch
+		{
+			Status = AuditEventDispatchStatus.Dispatched,
+			Date = s_now,
+			AttemptCount = 1,
+		});
 	}
 
 	[Fact]
@@ -337,7 +362,10 @@ public sealed class AnalyticsAuditEventProcessorTests : IAsyncDisposable
 		unsent.Dispatches.Should().BeEmpty();
 	}
 
-	private static AuditEvent AuditEventWith(long sequence, Dictionary<string, AuditEventDispatch> dispatches) =>
+	private static AuditEvent AuditEventWith(
+		long sequence,
+		Dictionary<string, AuditEventDispatch> dispatches,
+		string eventType = "note-added") =>
 		new()
 		{
 			EventId = Ulid.NewUlid().ToString(),
@@ -345,7 +373,7 @@ public sealed class AnalyticsAuditEventProcessorTests : IAsyncDisposable
 			Entity = "case",
 			EntityId = $"case_{Ulid.NewUlid()}",
 			Operation = "update",
-			EventType = "note-added",
+			EventType = eventType,
 			OccurredAt = s_now.AddMinutes(-10),
 			RecordedAt = s_now.AddMinutes(-10),
 			Actor = "user:caseworker-1",

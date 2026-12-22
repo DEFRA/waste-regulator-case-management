@@ -20,7 +20,7 @@ public sealed record CaseResponse(
 	[property: Description("Case type, such as `CSoC`.")]
 	string CaseType,
 
-	[property: Description("Current state, one of the case type's states.")]
+	[property: Description("Current state, one of the case type's main or reopen states.")]
 	string StateId,
 
 	[property: Description("Whether the current state concludes the case.")]
@@ -107,7 +107,7 @@ public sealed record CaseTimelineEntryResponse(
 	[property: Description("Timeline entry id, a ULID.")]
 	string Id,
 
-	[property: Description("`case-created`, `state-changed`, `assigned`, `unassigned`, `note-added` or `callback-failed`.")]
+	[property: Description("`case-created`, `state-changed`, `reopened`, `assigned`, `unassigned`, `note-added` or `callback-failed`.")]
 	string Action,
 
 	[property: Description("The action as a caseworker reads it, such as `Note added`.")]

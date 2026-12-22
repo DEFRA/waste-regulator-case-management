@@ -30,7 +30,7 @@ internal static class TerminalStates
 	{
 		ArgumentNullException.ThrowIfNull(template);
 
-		var state = template.States.FirstOrDefault(s =>
+		var state = template.AllStates().FirstOrDefault(s =>
 			string.Equals(s.Id, stateId, StringComparison.OrdinalIgnoreCase)
 		);
 

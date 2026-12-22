@@ -33,5 +33,10 @@ http:
         "closedByName": "{{userName}}",
         "closedAt": "2025-03-10T09:15:00Z"
       }
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        bru.setVar("caseId", res.getBody().id);
 settings:
   encodeUrl: true

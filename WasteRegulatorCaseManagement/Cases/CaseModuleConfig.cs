@@ -38,6 +38,9 @@ public sealed class CaseModuleConfig : ICaseTemplate
 	/// </summary>
 	public required IReadOnlyCollection<CaseTransition> Transitions { get; init; }
 
+	/// <summary>The reopen workflow, or <see langword="null"/> when cases of this type can't be reopened.</summary>
+	public CaseReopenWorkflow? Reopen { get; init; }
+
 	[BsonIgnore]
 	[JsonIgnore]
 	public CaseState InitialState =>

@@ -14,7 +14,7 @@ internal sealed class CaseListRequest
 	public string[]? CaseType { get; init; }
 
 	[FromQuery(Name = "stateId")]
-	[Description("Only cases in this state. Repeat to match any of several.")]
+	[Description("Only cases in this state, one of the case type's main or reopen states, such as `REOPENED`. Repeat to match any of several.")]
 	public string[]? StateId { get; init; }
 
 	[FromQuery(Name = "search")]
@@ -44,7 +44,7 @@ internal sealed class CaseListRequest
 
 	[FromQuery(Name = "sort")]
 	[Description(
-		"How to order the cases: `name` by organisation name, `date` by when they were submitted, `status` by their case type's states in the order the case type declares them, `assignee` by the assigned caseworker's name. Name and assignee ignore case and put cases without one last. Except under `date`, cases that tie are listed oldest submitted first, or newest first with `isTerminal=true`, whatever `dir` is; `assignee` first breaks ties by the name of who closed the case, in the direction of `dir`, with cases that have none last. Any other value is rejected with 400. Without it, newest submitted first."
+		"How to order the cases: `name` by organisation name, `date` by when they were submitted, `status` by their case type's states in the order the case type declares them with the reopen states after the main states, `assignee` by the assigned caseworker's name. Name and assignee ignore case and put cases without one last. Except under `date`, cases that tie are listed oldest submitted first, or newest first with `isTerminal=true`, whatever `dir` is; `assignee` first breaks ties by the name of who closed the case, in the direction of `dir`, with cases that have none last. Any other value is rejected with 400. Without it, newest submitted first."
 	)]
 	public string? Sort { get; init; }
 

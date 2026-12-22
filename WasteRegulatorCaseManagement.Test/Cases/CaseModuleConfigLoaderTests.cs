@@ -1,4 +1,6 @@
+using AwesomeAssertions.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using WasteRegulatorCaseManagement.Cases;
 using WasteRegulatorCaseManagement.Test.TestSupport;
@@ -45,32 +47,42 @@ public sealed class CaseModuleConfigLoaderTests : IAsyncDisposable
 	}
 
 	[Fact]
-	public async Task Start_loads_the_embedded_CSoC_cancelled_after_acceptance_configuration()
+	public void The_embedded_configurations_are_only_CSoC()
 	{
-		var cancellationToken = TestContext.Current.CancellationToken;
+		// Act
+		var caseTypes = CaseModuleConfigLoader.EmbeddedConfigs().Select(c => c.CaseType);
 
-		await _loader.StartAsync(cancellationToken);
-
-		var loaded = TestAsserts.NotNull(_registry.Find("CSoCCancelledAfterAcceptance"));
-		loaded.Should().BeEquivalentTo(
-			new
-			{
-				DisplayName = "CSoC cancelled after acceptance",
-				InitialStateId = "CANCELLED",
-				States = new[] { new { Id = "CANCELLED", DisplayName = "Cancelled", IsTerminal = true } },
-				Transitions = Array.Empty<object>(),
-			}
-		);
+		// Assert
+		caseTypes.Should().Equal("CSoC");
 	}
 
 	[Fact]
-	public async Task Embedded_configurations_sort_status_as_submitted_then_cancelled_then_accepted()
+	public async Task Start_on_a_fresh_database_stores_and_registers_only_CSoC()
+	{
+		// Arrange
+		var cancellationToken = TestContext.Current.CancellationToken;
+
+		// Act
+		await _loader.StartAsync(cancellationToken);
+
+		// Assert
+		var stored = await _clientFactory
+			.GetCollection<CaseModuleConfig>("caseModuleConfig")
+			.Find(FilterDefinition<CaseModuleConfig>.Empty)
+			.ToListAsync(cancellationToken);
+		using var scope = new AssertionScope();
+		stored.Select(c => c.CaseType).Should().Equal("CSoC");
+		_registry.Types.Select(c => c.CaseType).Should().Equal("CSoC");
+		_registry.Find("CSoCCancelledAfterAcceptance").Should().BeNull();
+	}
+
+	[Fact]
+	public async Task Embedded_configurations_sort_status_as_submitted_cancelled_accepted_then_the_reopen_states()
 	{
 		await _loader.StartAsync(TestContext.Current.CancellationToken);
 
-		CaseSort.StatusRank(_registry).Should().BeEquivalentTo(
-			new Dictionary<string, int> { ["SUBMITTED"] = 0, ["CANCELLED"] = 1, ["ACCEPTED"] = 2 }
-		);
+		CaseSort.StatusRank(_registry).OrderBy(kv => kv.Value).Select(kv => kv.Key).Should().Equal(
+			"SUBMITTED", "CANCELLED", "ACCEPTED", "REOPENED", "CANCELLED_AFTER_REOPEN", "CLOSED_NO_CHANGE");
 	}
 
 	[Fact]
@@ -105,5 +117,93 @@ public sealed class CaseModuleConfigLoaderTests : IAsyncDisposable
 
 		// Assert
 		TestAsserts.NotNull(_registry.Find("CSoC")).DisplayName.Should().Be("CSoC");
+	}
+
+	[Fact]
+	public async Task Start_loads_a_stored_case_type_with_its_reopen_workflow()
+	{
+		// Arrange
+		var cancellationToken = TestContext.Current.CancellationToken;
+		var reopenable = TestCaseType.Reopenable();
+		await _clientFactory
+			.GetCollection<CaseModuleConfig>("caseModuleConfig")
+			.InsertOneAsync(reopenable, cancellationToken: cancellationToken);
+
+		// Act
+		await _loader.StartAsync(cancellationToken);
+
+		// Assert
+		TestAsserts.NotNull(_registry.Find("reopenable")).Reopen.Should().BeEquivalentTo(reopenable.Reopen);
+	}
+
+	[Fact]
+	public async Task Start_loads_the_embedded_CSoC_configuration_with_its_reopen_workflow()
+	{
+		// Arrange
+		var cancellationToken = TestContext.Current.CancellationToken;
+		var expected = new
+		{
+			TemplateVersion = "v1",
+			Reopen = new CaseReopenWorkflow(
+				["ACCEPTED", "CLOSED_NO_CHANGE"],
+				"REOPENED",
+				[
+					new CaseState("REOPENED", "Reopened"),
+					new CaseState("CANCELLED_AFTER_REOPEN", "Cancelled", IsTerminal: true),
+					new CaseState("CLOSED_NO_CHANGE", "Closed with no change", IsTerminal: true, PublishesCompletionEvent: false),
+				],
+				[
+					new CaseTransition("cancel", "Cancel", "REOPENED", "CANCELLED_AFTER_REOPEN", ["reason"]),
+					new CaseTransition("close-no-change", "Close with no change", "REOPENED", "CLOSED_NO_CHANGE", ["reason"]),
+				]),
+		};
+
+		// Act
+		await _loader.StartAsync(cancellationToken);
+
+		// Assert
+		var stored = await _clientFactory
+			.GetCollection<CaseModuleConfig>("caseModuleConfig")
+			.Find(c => c.CaseType == "CSoC")
+			.SingleAsync(cancellationToken);
+		var loaded = TestAsserts.NotNull(_registry.Find("CSoC"));
+		using var scope = new AssertionScope();
+		loaded.Should().BeEquivalentTo(expected, options => options.WithStrictOrdering());
+		stored.Should().BeEquivalentTo(expected, options => options.WithStrictOrdering());
+		loaded.States.Should().OnlyContain(state => state.PublishesCompletionEvent);
+	}
+
+	[Fact]
+	public async Task Start_reads_a_stored_state_without_publishesCompletionEvent_as_publishing()
+	{
+		// Arrange: a case type stored before states had the field.
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await _clientFactory
+			.GetCollection<BsonDocument>("caseModuleConfig")
+			.InsertOneAsync(
+				new BsonDocument
+				{
+					["_id"] = "stored-before",
+					["displayName"] = "Stored before",
+					["templateVersion"] = "v1",
+					["initialStateId"] = "submitted",
+					["states"] = new BsonArray
+					{
+						new BsonDocument { ["_id"] = "submitted", ["displayName"] = "Submitted", ["isTerminal"] = false },
+						new BsonDocument { ["_id"] = "closed", ["displayName"] = "Closed", ["isTerminal"] = true },
+					},
+					["transitions"] = new BsonArray(),
+				},
+				cancellationToken: cancellationToken);
+
+		// Act
+		await _loader.StartAsync(cancellationToken);
+
+		// Assert
+		TestAsserts.NotNull(_registry.Find("stored-before")).States.Should().BeEquivalentTo(
+			[
+				new CaseState("submitted", "Submitted", PublishesCompletionEvent: true),
+				new CaseState("closed", "Closed", IsTerminal: true, PublishesCompletionEvent: true),
+			]);
 	}
 }

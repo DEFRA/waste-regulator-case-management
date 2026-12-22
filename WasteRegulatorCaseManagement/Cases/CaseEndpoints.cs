@@ -120,7 +120,8 @@ public static class CaseEndpoints
 					+ "current state allows it. A transition that requires decision fields, such as CSoC "
 					+ "`cancel` and its `reason`, needs them in `decision`. When the new state concludes the case, "
 					+ "the case moves to its new state immediately and a completion event is written to the outbox for "
-					+ "async delivery to the source system. If the action is invalid, the case keeps its state and the response "
+					+ "async delivery to the source system, unless the state does not publish one, such as CSoC "
+					+ "`CLOSED_NO_CHANGE`. If the action is invalid, the case keeps its state and the response "
 					+ "is 502. A concluded case returns 409. Only the caseworker the case is assigned to can apply "
 					+ "an action: anyone else gets 409 with the title `Not assigned to caller`."
 			)
@@ -130,6 +131,28 @@ public static class CaseEndpoints
 			.ProducesProblem(StatusCodes.Status404NotFound)
 			.ProducesProblem(StatusCodes.Status409Conflict)
 			.ProducesProblem(StatusCodes.Status502BadGateway)
+			.WithMetadata(new RequestSizeLimitAttribute(MaxActionBodyBytes))
+			.RequireAuthorization();
+
+		group
+			.MapPost("/{id}/reopen", Reopen)
+			.WithName("ReopenCase")
+			.WithSummary("Reopen a closed case")
+			.WithDescription(
+				"Reopens a closed case through its case type's reopen workflow, such as an accepted CSoC case. "
+					+ "The case moves to the workflow's reopened state, such as `REOPENED`, and is assigned to the "
+					+ "caller. Who closed it, when, and its decision are cleared; they stay on the timeline. A "
+					+ "`reopened` timeline entry records the caller, the previous state and `reason`, and no "
+					+ "completion event is sent. Any caseworker in the case's nation can reopen it. An open case or a "
+					+ "case type without a reopen workflow returns 400, as does a missing `reason`. A case closed in a "
+					+ "state the workflow does not reopen from, such as `CANCELLED`, returns 409, as does a concurrent "
+					+ "change."
+			)
+			.ProducesProblem(StatusCodes.Status400BadRequest)
+			.ProducesProblem(StatusCodes.Status401Unauthorized)
+			.ProducesProblem(StatusCodes.Status403Forbidden)
+			.ProducesProblem(StatusCodes.Status404NotFound)
+			.ProducesProblem(StatusCodes.Status409Conflict)
 			.WithMetadata(new RequestSizeLimitAttribute(MaxActionBodyBytes))
 			.RequireAuthorization();
 
@@ -399,11 +422,12 @@ public static class CaseEndpoints
 	}
 
 	// The bulk-load fields that depend on the case type: the starting state must
-	// be one of its states, and closure details need a terminal starting state.
+	// be one of its states, main or reopen, and closure details need a terminal
+	// starting state.
 	private static string? IntakeStateError(CaseIntake intake, CaseModuleConfig type, string caseType)
 	{
 		var startState = intake.InitialStateId is { } initialStateId
-			? type.States.FirstOrDefault(s => string.Equals(s.Id, initialStateId, StringComparison.Ordinal))
+			? type.AllStates().FirstOrDefault(s => string.Equals(s.Id, initialStateId, StringComparison.Ordinal))
 			: type.InitialState;
 		if (startState is null)
 		{
@@ -580,6 +604,25 @@ public static class CaseEndpoints
 			id,
 			actionId,
 			decision,
+			actorName: body?.ActorName,
+			actorEmail: body?.ActorEmail,
+			httpContext.User,
+			cancellationToken
+		);
+		return ToHttpResult(result, engine);
+	}
+
+	internal static async Task<Results<Ok<CaseResponse>, NotFound, ProblemHttpResult>> Reopen(
+		[FromRoute, Description("Case id.")] string id,
+		ReopenCaseRequest? body,
+		HttpContext httpContext,
+		[FromServices] ICaseService engine,
+		CancellationToken cancellationToken
+	)
+	{
+		var result = await engine.ReopenAsync(
+			id,
+			body?.Reason,
 			actorName: body?.ActorName,
 			actorEmail: body?.ActorEmail,
 			httpContext.User,

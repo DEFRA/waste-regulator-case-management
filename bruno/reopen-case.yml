@@ -1,0 +1,18 @@
+info:
+  name: Reopen case
+  type: http
+  seq: 14
+http:
+  method: POST
+  url: "{{baseUrl}}/cases/{{caseId}}/reopen"
+  auth: inherit
+  body:
+    type: json
+    data: |-
+      {
+        "reason": "CSoC reopened",
+        "actorName": "{{userName}}",
+        "actorEmail": "{{userEmail}}"
+      }
+settings:
+  encodeUrl: true
