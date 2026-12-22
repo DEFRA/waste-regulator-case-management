@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using AwesomeAssertions.Execution;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -169,9 +170,25 @@ public class CaseSearchEndpointsTests
 
 		var response = await client.GetAsync("/cases/search?relevantYear=2026", cancellationToken);
 
-		using var scope = new AssertionScope();
 		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-		(await response.Content.ReadAsStringAsync(cancellationToken)).Should().Contain("'search' is required");
+		var problem = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken));
+		using var scope = new AssertionScope();
+		problem.Title.Should().Be("Invalid request");
+		problem.Detail.Should().Be("'search' is required and must be a non-empty string.");
+	}
+
+	[Fact]
+	public async Task Search_rejects_whitespace_only_search()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = new SearchFactory(_fixture);
+		using var client = factory.CreateClient();
+
+		var response = await client.GetAsync("/cases/search?search=%20%20%20&relevantYear=2026", cancellationToken);
+
+		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+		var problem = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken));
+		problem.Title.Should().Be("Invalid request");
 	}
 
 	[Fact]
@@ -183,9 +200,11 @@ public class CaseSearchEndpointsTests
 
 		var response = await client.GetAsync("/cases/search?search=Halton&relevantYear=2026", cancellationToken);
 
-		using var scope = new AssertionScope();
 		response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-		(await response.Content.ReadAsStringAsync(cancellationToken)).Should().Contain("requires a 'user:nation' claim");
+		var problem = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken));
+		using var scope = new AssertionScope();
+		problem.Title.Should().Be("Not authorised");
+		problem.Detail.Should().Contain("requires a 'user:nation' claim");
 	}
 
 	[Fact]
@@ -217,6 +236,161 @@ public class CaseSearchEndpointsTests
 		);
 
 		body.Items.Select(i => i.Id).Should().Equal(newer.Id, older.Id);
+	}
+
+	[Fact]
+	public async Task Search_orders_by_declaration_date_submitted_ascending_when_requested()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = new SearchFactory(_fixture);
+		using var client = factory.CreateClient();
+		var older = SearchableCase(
+			"Sort Asc Older Ltd",
+			"100711",
+			dateSubmitted: "2026-12-01T10:00:00.000Z"
+		);
+		var newer = SearchableCase(
+			"Sort Asc Newer Ltd",
+			"100712",
+			dateSubmitted: "2026-12-20T10:00:00.000Z"
+		);
+		await factory.SeedAsync(older, cancellationToken);
+		await factory.SeedAsync(newer, cancellationToken);
+
+		var body = TestAsserts.NotNull(
+			await client.GetFromJsonAsync<CaseListResponse>(
+				"/cases/search?search=Sort%20Asc&relevantYear=2026&sort=dateSubmitted&dir=asc",
+				cancellationToken
+			)
+		);
+
+		body.Items.Select(i => i.Id).Should().Equal(older.Id, newer.Id);
+	}
+
+	[Fact]
+	public async Task Search_orders_by_submittedAt_when_dateSubmitted_is_absent()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = new SearchFactory(_fixture);
+		using var client = factory.CreateClient();
+		var older = SearchableCase(
+			"Fallback Older Ltd",
+			"100721",
+			submittedAt: new DateTime(2026, 12, 01, 10, 0, 0, DateTimeKind.Utc)
+		);
+		var newer = SearchableCase(
+			"Fallback Newer Ltd",
+			"100722",
+			submittedAt: new DateTime(2026, 12, 20, 10, 0, 0, DateTimeKind.Utc)
+		);
+		await factory.SeedAsync(older, cancellationToken);
+		await factory.SeedAsync(newer, cancellationToken);
+
+		var body = TestAsserts.NotNull(
+			await client.GetFromJsonAsync<CaseListResponse>(
+				"/cases/search?search=Fallback&relevantYear=2026",
+				cancellationToken
+			)
+		);
+
+		body.Items.Select(i => i.Id).Should().Equal(newer.Id, older.Id);
+	}
+
+	[Fact]
+	public async Task Search_orders_by_submittedAt_when_dateSubmitted_is_empty()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = new SearchFactory(_fixture);
+		using var client = factory.CreateClient();
+		var older = SearchableCase(
+			"Empty Date Older Ltd",
+			"100731",
+			dateSubmitted: "",
+			submittedAt: new DateTime(2026, 12, 01, 10, 0, 0, DateTimeKind.Utc)
+		);
+		var newer = SearchableCase(
+			"Empty Date Newer Ltd",
+			"100732",
+			dateSubmitted: "",
+			submittedAt: new DateTime(2026, 12, 20, 10, 0, 0, DateTimeKind.Utc)
+		);
+		await factory.SeedAsync(older, cancellationToken);
+		await factory.SeedAsync(newer, cancellationToken);
+
+		var body = TestAsserts.NotNull(
+			await client.GetFromJsonAsync<CaseListResponse>(
+				"/cases/search?search=Empty%20Date&relevantYear=2026",
+				cancellationToken
+			)
+		);
+
+		body.Items.Select(i => i.Id).Should().Equal(newer.Id, older.Id);
+	}
+
+	[Fact]
+	public async Task Search_unknown_sort_falls_back_to_dateSubmitted_and_honours_dir()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = new SearchFactory(_fixture);
+		using var client = factory.CreateClient();
+		var older = SearchableCase("Unknown Sort Older Ltd", "100741", dateSubmitted: "2026-12-01T10:00:00.000Z");
+		var newer = SearchableCase("Unknown Sort Newer Ltd", "100742", dateSubmitted: "2026-12-20T10:00:00.000Z");
+		await factory.SeedAsync(older, cancellationToken);
+		await factory.SeedAsync(newer, cancellationToken);
+
+		var body = TestAsserts.NotNull(
+			await client.GetFromJsonAsync<CaseListResponse>(
+				"/cases/search?search=Unknown%20Sort&relevantYear=2026&sort=unknown&dir=asc",
+				cancellationToken
+			)
+		);
+
+		body.Items.Select(i => i.Id).Should().Equal(older.Id, newer.Id);
+	}
+
+	[Fact]
+	public async Task Search_returns_pagination_metadata()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = new SearchFactory(_fixture);
+		using var client = factory.CreateClient();
+		for (var i = 0; i < 3; i++)
+		{
+			await factory.SeedAsync(
+				SearchableCase($"Page Meta {i} Ltd", $"10075{i}"),
+				cancellationToken
+			);
+		}
+
+		var body = TestAsserts.NotNull(
+			await client.GetFromJsonAsync<CaseListResponse>(
+				"/cases/search?search=Page%20Meta&relevantYear=2026&page=2&pageSize=2",
+				cancellationToken
+			)
+		);
+
+		using var scope = new AssertionScope();
+		body.Items.Should().ContainSingle();
+		body.Should().BeEquivalentTo(new { TotalCount = 3L, Page = 2, PageSize = 2 });
+	}
+
+	[Fact]
+	public async Task Search_rejects_page_above_cap()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = new SearchFactory(_fixture);
+		using var client = factory.CreateClient();
+
+		var response = await client.GetAsync(
+			$"/cases/search?search=Acme&relevantYear=2026&page={CaseQuery.MaxPage + 1}",
+			cancellationToken
+		);
+
+		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+		var problem = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken));
+		using var scope = new AssertionScope();
+		problem.Title.Should().Be("Page out of range");
+		problem.Detail.Should().Be($"'page' must be <= {CaseQuery.MaxPage}.");
 	}
 
 	[Fact]

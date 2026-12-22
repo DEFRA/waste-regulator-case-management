@@ -20,6 +20,9 @@ internal static class CaseSort
 
 	internal const string DateSubmittedToken = "datesubmitted";
 
+	internal static bool IsSearchSortToken(string? sortToken) =>
+		sortToken?.Trim().ToLowerInvariant() == DateSubmittedToken;
+
 	// Computed fields injected by an $addFields stage, removed ($unset)
 	// before the aggregation result is deserialised to Case.
 	internal const string RankField = "_sortRank";
@@ -90,18 +93,13 @@ internal static class CaseSort
 		var addFields = new BsonDocument(
 			DateSubmittedSortField,
 			new BsonDocument(
-				"$ifNull",
-				new BsonArray
+				"$convert",
+				new BsonDocument
 				{
-					"$displayData.dateSubmitted.value",
-					new BsonDocument(
-						"$dateToString",
-						new BsonDocument
-						{
-							{ "format", "%Y-%m-%dT%H:%M:%S.%LZ" },
-							{ "date", "$submittedAt" },
-						}
-					),
+					{ "input", "$displayData.dateSubmitted.value" },
+					{ "to", "date" },
+					{ "onError", "$submittedAt" },
+					{ "onNull", "$submittedAt" },
 				}
 			)
 		);

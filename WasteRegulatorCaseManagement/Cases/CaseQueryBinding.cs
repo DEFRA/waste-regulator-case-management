@@ -30,6 +30,10 @@ internal static class CaseQueryBinding
 			sort = CaseSort.DateSubmittedToken;
 			sortDescending ??= true;
 		}
+		else if (!CaseSort.IsSearchSortToken(sort))
+		{
+			sort = CaseSort.DateSubmittedToken;
+		}
 
 		return new(
 			CaseTypes: Values(request.CaseType),

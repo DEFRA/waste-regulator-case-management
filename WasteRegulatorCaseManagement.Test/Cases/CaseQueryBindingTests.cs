@@ -49,6 +49,18 @@ public class CaseQueryBindingTests
 	}
 
 	[Fact]
+	public void SearchRequest_normalises_unknown_sort_to_dateSubmitted_and_honours_dir()
+	{
+		var query = CaseQueryBinding.FromSearchRequest(
+			new CaseSearchRequest { Search = "Acme", Sort = "unknown", Dir = "asc" }
+		);
+
+		using var scope = new AssertionScope();
+		query.Sort.Should().Be(CaseSort.DateSubmittedToken);
+		query.SortDescending.Should().BeFalse();
+	}
+
+	[Fact]
 	public void OrgIdIsNullWhenTheQueryValueIsWhitespace()
 	{
 		var query = CaseQueryBinding.FromRequest(new CaseListRequest { OrgId = "   " });

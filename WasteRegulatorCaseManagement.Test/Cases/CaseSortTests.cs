@@ -133,6 +133,29 @@ public class CaseSortTests
 		stages.Value.Sort[CaseSort.DateSubmittedSortField].AsInt32.Should().Be(-1);
 	}
 
+	[Fact]
+	public void BuildStages_dateSubmitted_ascending_honours_dir()
+	{
+		var stages = CaseSort.BuildStages("dateSubmitted", descendingOverride: false, s_rank);
+
+		Assert.NotNull(stages);
+		stages.Value.Sort[CaseSort.DateSubmittedSortField].AsInt32.Should().Be(1);
+	}
+
+	[Fact]
+	public void BuildStages_dateSubmitted_parses_display_date_with_submittedAt_fallback()
+	{
+		var stages = CaseSort.BuildStages("dateSubmitted", descendingOverride: null, s_rank);
+
+		Assert.NotNull(stages);
+		var convert = stages.Value.AddFields![CaseSort.DateSubmittedSortField]["$convert"].AsBsonDocument;
+		using var scope = new AssertionScope();
+		convert["input"].AsString.Should().Be("$displayData.dateSubmitted.value");
+		convert["to"].AsString.Should().Be("date");
+		convert["onError"].AsString.Should().Be("$submittedAt");
+		convert["onNull"].AsString.Should().Be("$submittedAt");
+	}
+
 	[Theory]
 	[InlineData("Status", CaseSort.RankField)]
 	[InlineData("dateSubmitted", CaseSort.DateSubmittedSortField)]
