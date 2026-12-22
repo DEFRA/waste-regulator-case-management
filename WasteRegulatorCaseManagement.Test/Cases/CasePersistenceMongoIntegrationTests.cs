@@ -304,7 +304,8 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 		int submittedMinutesAgo = 0,
 		string? organisationName = null,
 		string? assigneeName = null,
-		string? assignedToId = null
+		string? assignedToId = null,
+		bool isTerminal = false
 	)
 	{
 		var now = _time.GetUtcNow().UtcDateTime;
@@ -323,6 +324,7 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 				? []
 				: new() { ["organisationName"] = new CaseDisplayField(organisationName, "string") },
 			AssignedToId = assignedToId,
+			IsTerminal = isTerminal,
 		};
 		await _clientFactory.GetCollection<Case>("cases").InsertOneAsync(item, cancellationToken: TestContext.Current.CancellationToken);
 	}
@@ -425,6 +427,34 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 		var page = await _persistence.QueryAsync(new CaseQuery(Sort: token, SortDescending: descending), ct);
 
 		OrgOrder(page).Should().Equal(s_expectedOldestOfTheTiedFirst);
+	}
+
+	[Theory]
+	[InlineData("name", false)]
+	[InlineData("name", true)]
+	[InlineData("status", false)]
+	[InlineData("status", true)]
+	[InlineData("assignee", false)]
+	[InlineData("assignee", true)]
+	public async Task QueryAsync_lists_tied_cases_newest_submitted_first_only_when_listing_concluded_cases(
+		string token, bool descending)
+	{
+		var ct = TestContext.Current.CancellationToken;
+		foreach (var isTerminal in new[] { true, false })
+		{
+			await SeedAsync("middle", submittedMinutesAgo: 30, isTerminal: isTerminal);
+			await SeedAsync("newer", submittedMinutesAgo: 0, isTerminal: isTerminal);
+			await SeedAsync("older", submittedMinutesAgo: 60, isTerminal: isTerminal);
+		}
+
+		var concluded = await _persistence.QueryAsync(
+			new CaseQuery(Sort: token, SortDescending: descending, IsTerminal: true), ct);
+		var open = await _persistence.QueryAsync(
+			new CaseQuery(Sort: token, SortDescending: descending, IsTerminal: false), ct);
+
+		using var scope = new AssertionScope();
+		OrgOrder(concluded).Should().Equal(s_expectedNewestSubmittedFirstOfThree);
+		OrgOrder(open).Should().Equal(s_expectedOldestSubmittedFirst);
 	}
 
 	[Fact]

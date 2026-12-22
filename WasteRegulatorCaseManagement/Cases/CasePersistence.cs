@@ -177,7 +177,8 @@ public sealed class CasePersistence
 		var sortStages = CaseSort.BuildStages(
 			query.Sort,
 			query.SortDescending,
-			CaseSort.StatusRank(_registry)
+			CaseSort.StatusRank(_registry),
+			newestTiesFirst: query.IsTerminal == true
 		);
 
 		List<Case> items;

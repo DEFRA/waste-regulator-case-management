@@ -299,9 +299,10 @@ closed before this behaviour keep their assignee.
 `dir` is `asc` or `desc`. Both parameters ignore case and surrounding spaces.
 Any other value is rejected with `400 Bad Request` naming the accepted values.
 Under `name` and `assignee`, cases with no value (missing or empty) come last
-in either direction. Under every sort but `date`, ties are broken oldest
-submitted first, then by id, whatever `dir` is. Ties under `date` are broken by
-id. Either way paging is stable.
+in either direction. Under every sort but `date`, ties are broken by
+`submittedAt`, then by id, whatever `dir` is: newest first when listing only
+concluded cases (`isTerminal=true`), otherwise oldest first. Ties under `date`
+are broken by id. Either way paging is stable.
 
 Closing a case unassigns it, so `assignee` breaks ties by `closedByName` before
 submission time. It ignores case and accents and follows `dir`, with cases that

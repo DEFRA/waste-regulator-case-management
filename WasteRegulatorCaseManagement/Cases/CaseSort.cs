@@ -23,10 +23,11 @@ namespace WasteRegulatorCaseManagement.Cases;
 /// field, so it can run as a plain find that uses the submitted indexes.
 /// </para>
 /// <para>
-/// Every other sort breaks ties oldest submitted first, whatever the
-/// direction. Closing a case unassigns it, so <b>assignee</b> first breaks ties by the name of who closed
-/// the case, in the same direction as the assignee, with cases that have none
-/// last.
+/// Every other sort breaks ties by submission time, whatever the direction:
+/// newest first when listing only concluded cases, otherwise oldest first.
+/// Closing a case unassigns it, so <b>assignee</b> first breaks ties by the
+/// name of who closed the case, in the same direction as the assignee, with
+/// cases that have none last.
 /// </para>
 /// </summary>
 internal static class CaseSort
@@ -134,22 +135,25 @@ internal static class CaseSort
 	/// only stored fields. <paramref name="descendingOverride"/> is the optional
 	/// <c>?dir=</c> value; when <c>null</c> each column applies its natural
 	/// default direction: ascending for name, status and assignee, newest
-	/// first for date. Ties under every sort but date are broken oldest
-	/// submitted first, whatever the direction; assignee breaks them by who
-	/// closed the case before that, in the direction of the sort.
+	/// first for date. Ties under every sort but date are broken by submission
+	/// time, whatever the direction: newest first when
+	/// <paramref name="newestTiesFirst"/>, otherwise oldest first. Assignee
+	/// breaks them by who closed the case before that, in the direction of the
+	/// sort.
 	/// </summary>
 	internal static (BsonDocument? AddFields, BsonDocument Sort)? BuildStages(
 		string? sortToken,
 		bool? descendingOverride,
-		IReadOnlyDictionary<string, int> statusRank)
+		IReadOnlyDictionary<string, int> statusRank,
+		bool newestTiesFirst = false)
 	{
 		ArgumentNullException.ThrowIfNull(statusRank);
 
 		return Normalise(sortToken) switch
 		{
-			StatusToken => BuildStatusStages(descendingOverride, statusRank),
-			NameToken => BuildTextStages(OrganisationNameKeyPath, OrganisationNamePath, descendingOverride),
-			AssigneeToken => BuildAssigneeStages(descendingOverride),
+			StatusToken => BuildStatusStages(descendingOverride, statusRank, newestTiesFirst),
+			NameToken => BuildTextStages(OrganisationNameKeyPath, OrganisationNamePath, descendingOverride, newestTiesFirst),
+			AssigneeToken => BuildAssigneeStages(descendingOverride, newestTiesFirst),
 			DateToken => BuildDateStages(descendingOverride),
 			_ => null
 		};
@@ -168,16 +172,16 @@ internal static class CaseSort
 	}
 
 	private static (BsonDocument?, BsonDocument) BuildTextStages(
-		string keyPath, string path, bool? descendingOverride)
+		string keyPath, string path, bool? descendingOverride, bool newestTiesFirst)
 	{
 		// Default = A to Z.
 		var dir = descendingOverride == true ? -1 : 1;
 		var addFields = TextKeyFields(keyPath, path, TextKeyField, MissingField);
-		var sort = new BsonDocument { { MissingField, 1 } }.AddRange(StableSort(TextKeyField, dir));
+		var sort = new BsonDocument { { MissingField, 1 } }.AddRange(StableSort(TextKeyField, dir, newestTiesFirst));
 		return (addFields, sort);
 	}
 
-	private static (BsonDocument?, BsonDocument) BuildAssigneeStages(bool? descendingOverride)
+	private static (BsonDocument?, BsonDocument) BuildAssigneeStages(bool? descendingOverride, bool newestTiesFirst)
 	{
 		// Default = A to Z. The closed-by tie-break follows the same direction.
 		var dir = descendingOverride == true ? -1 : 1;
@@ -188,7 +192,7 @@ internal static class CaseSort
 			{ MissingField, 1 },
 			{ TextKeyField, dir },
 			{ TieMissingField, 1 }
-		}.AddRange(StableSort(TieKeyField, dir));
+		}.AddRange(StableSort(TieKeyField, dir, newestTiesFirst));
 		return (addFields, sort);
 	}
 
@@ -224,7 +228,7 @@ internal static class CaseSort
 	}
 
 	private static (BsonDocument?, BsonDocument) BuildStatusStages(
-		bool? descendingOverride, IReadOnlyDictionary<string, int> statusRank)
+		bool? descendingOverride, IReadOnlyDictionary<string, int> statusRank, bool newestTiesFirst)
 	{
 		// Default = workflow order (ascending rank).
 		var dir = descendingOverride == true ? -1 : 1;
@@ -245,19 +249,20 @@ internal static class CaseSort
 				{ "default", UnknownStateRank }
 			});
 		var addFields = new BsonDocument(RankField, rank);
-		var sort = StableSort(RankField, dir);
+		var sort = StableSort(RankField, dir, newestTiesFirst);
 		return (addFields, sort);
 	}
 
 	/// <summary>
 	/// A sort on <paramref name="primaryField"/> made deterministic by breaking
-	/// ties on oldest-submitted then <c>_id</c>, so paging is stable. The
-	/// tie-break ignores <paramref name="direction"/>: it is always oldest first.
+	/// ties on submission time then <c>_id</c>, so paging is stable. The
+	/// tie-break ignores <paramref name="direction"/>: only
+	/// <paramref name="newestTiesFirst"/> decides which way it runs.
 	/// </summary>
-	private static BsonDocument StableSort(string primaryField, int direction) => new()
+	private static BsonDocument StableSort(string primaryField, int direction, bool newestTiesFirst) => new()
 	{
 		{ primaryField, direction },
-		{ "submittedAt", 1 },
+		{ "submittedAt", newestTiesFirst ? -1 : 1 },
 		{ "_id", 1 }
 	};
 }

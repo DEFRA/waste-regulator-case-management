@@ -206,6 +206,35 @@ public class CaseSortTests
 			new BsonElement("_id", 1));
 	}
 
+	[Theory]
+	[InlineData("name", false)]
+	[InlineData("name", true)]
+	[InlineData("status", false)]
+	[InlineData("status", true)]
+	[InlineData("assignee", false)]
+	[InlineData("assignee", true)]
+	public void BuildStages_newest_ties_first_flips_only_the_submitted_tiebreak(string token, bool descending)
+	{
+		var oldestFirst = CaseSort.BuildStages(token, descending, s_rank)!.Value;
+
+		var newestFirst = CaseSort.BuildStages(token, descending, s_rank, newestTiesFirst: true)!.Value;
+
+		using var scope = new AssertionScope();
+		newestFirst.AddFields.Should().Equal(oldestFirst.AddFields);
+		newestFirst.Sort.Should().Equal(new BsonDocument(oldestFirst.Sort) { ["submittedAt"] = -1 });
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void BuildStages_newest_ties_first_leaves_the_date_sort_alone(bool? descendingOverride)
+	{
+		var stages = CaseSort.BuildStages("date", descendingOverride, s_rank, newestTiesFirst: true);
+
+		stages.Should().Be(CaseSort.BuildStages("date", descendingOverride, s_rank));
+	}
+
 	private static BsonDocument TextKeyFields(string keyPath, string path, string keyField, string missingField)
 	{
 		var key = new BsonDocument("$ifNull", new BsonArray
