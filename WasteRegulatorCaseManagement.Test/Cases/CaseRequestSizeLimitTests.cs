@@ -32,6 +32,7 @@ public class CaseRequestSizeLimitTests
 	{
 		new("SubmitCase",                          CaseEndpoints.MaxSubmitBodyBytes)             { TestDisplayName = "Submit"                },
 		new("ApplyCaseAction",                     CaseEndpoints.MaxActionBodyBytes)             { TestDisplayName = "ApplyAction"           },
+		new("ReopenCase",                          CaseEndpoints.MaxActionBodyBytes)             { TestDisplayName = "Reopen"                },
 		new("AssignCases",                         CaseEndpoints.MaxBulkAssignBodyBytes)         { TestDisplayName = "AssignMany"            },
 		new("AssignCase",                          CaseEndpoints.MaxAssignBodyBytes)             { TestDisplayName = "Assign"                },
 		new("UnassignCases",                       CaseEndpoints.MaxBulkUnassignBodyBytes)       { TestDisplayName = "UnassignMany"          },

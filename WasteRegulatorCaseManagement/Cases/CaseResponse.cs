@@ -107,7 +107,7 @@ public sealed record CaseTimelineEntryResponse(
 	[property: Description("Timeline entry id, a ULID.")]
 	string Id,
 
-	[property: Description("`case-created`, `state-changed`, `assigned`, `unassigned`, `note-added` or `callback-failed`.")]
+	[property: Description("`case-created`, `state-changed`, `reopened`, `assigned`, `unassigned`, `note-added` or `callback-failed`.")]
 	string Action,
 
 	[property: Description("The action as a caseworker reads it, such as `Note added`.")]

@@ -53,6 +53,22 @@ public interface ICaseService
 	);
 
 	/// <summary>
+	/// Reopen a closed case through its case type's reopen workflow: move it
+	/// to the reopened state, clear who closed it and its decision, and
+	/// assign it to the caller. Writes one <c>reopened</c> timeline entry
+	/// with <paramref name="reason"/> and no completion event.
+	/// <paramref name="actorEmail"/> is checked but not stored.
+	/// </summary>
+	Task<CaseActionResult> ReopenAsync(
+		string caseId,
+		string? reason,
+		string? actorName,
+		string? actorEmail,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken = default
+	);
+
+	/// <summary>
 	/// Assign (or re-assign) a case to <paramref name="assigneeId"/>,
 	/// snapshotting <paramref name="assigneeName"/> alongside the id so list
 	/// views do not need a separate user lookup. RA-323: every caseworker
@@ -517,6 +533,156 @@ public sealed class CaseService : ICaseService
 			}
 		}
 		AppendTimelineEntry(caseRecord, "state-changed", "Action applied", actorName, user, now, details);
+	}
+
+	public async Task<CaseActionResult> ReopenAsync(
+		string caseId,
+		string? reason,
+		string? actorName,
+		string? actorEmail,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken = default
+	)
+	{
+		// The email is checked like an action's but stored nowhere: a reopen
+		// sends no completion event.
+		var actorFailure = RequireActorIdentity(user)
+			?? RequireCallerNation(user)
+			?? NormaliseActorField(ref actorName, ActorNameLabel, MaxActorNameLength)
+			?? NormaliseActorField(ref actorEmail, "Actor email", MaxActorEmailLength);
+		if (actorFailure is not null)
+		{
+			return actorFailure;
+		}
+
+		var (caseRecord, template, failure) = await LoadAsync(caseId, cancellationToken);
+		if (caseRecord is not null && !CaseNationScope.Includes(user, caseRecord))
+		{
+			return CaseActionResult.Failure(
+				CaseActionFailureCode.CaseNotFound,
+				$"No case exists with id '{caseId}'."
+			);
+		}
+		if (failure is not null)
+		{
+			return failure;
+		}
+
+		ArgumentNullException.ThrowIfNull(caseRecord);
+		ArgumentNullException.ThrowIfNull(template);
+
+		if (!TryResolveReopen(caseId, caseRecord, template, reason, out var reopen, out var trimmedReason, out var reopenFailure))
+		{
+			return reopenFailure;
+		}
+
+		var previousState = caseRecord.StateId;
+		var callerId = ResolveActorUserId(user)
+			?? throw new InvalidOperationException("Actor identity is required to reopen a case.");
+		var now = _timeProvider.GetUtcNow().UtcDateTime;
+		caseRecord.StateId = reopen.ReopenedStateId;
+		caseRecord.IsTerminal = false;
+		caseRecord.ClosedById = null;
+		caseRecord.ClosedByName = null;
+		caseRecord.ClosedAt = null;
+		// The earlier decision stays on the timeline.
+		caseRecord.Decision = null;
+		caseRecord.AssignedToId = callerId;
+		caseRecord.AssignedToName = actorName;
+		caseRecord.AssignedBy = callerId;
+		caseRecord.AssignedAt = now;
+		caseRecord.LastModifiedAt = now;
+		AppendTimelineEntry(
+			caseRecord,
+			"reopened",
+			"Case reopened",
+			actorName,
+			user,
+			now,
+			new()
+			{
+				["fromStateId"] = previousState,
+				["toStateId"] = reopen.ReopenedStateId,
+				["reason"] = trimmedReason,
+			}
+		);
+
+		try
+		{
+			await _persistence.ReplaceAsync(caseRecord, null, cancellationToken);
+		}
+		catch (CaseConcurrencyException)
+		{
+			return ConcurrencyConflict(caseRecord.Id);
+		}
+		_logger.LogInformation(
+			"Case {CaseId} ({CaseType}) reopened from {FromState} to {ToState} by {User}",
+			caseRecord.Id,
+			caseRecord.CaseType,
+			previousState,
+			caseRecord.StateId,
+			DescribeUser(user)
+		);
+
+		return CaseActionResult.Success(caseRecord);
+	}
+
+	// The reopen refusals, in the order an action's are checked: the workflow
+	// is declared, the case is closed, it is closed in a state the workflow
+	// reopens from, and the reason is given.
+	private static bool TryResolveReopen(
+		string caseId,
+		Case caseRecord,
+		ICaseTemplate template,
+		string? reason,
+		[NotNullWhen(true)] out CaseReopenWorkflow? reopen,
+		[NotNullWhen(true)] out string? trimmedReason,
+		[NotNullWhen(false)] out CaseActionResult? failure
+	)
+	{
+		reopen = null;
+		trimmedReason = null;
+		failure = null;
+
+		if (template.Reopen is not { } workflow)
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.UnknownAction,
+				$"Case type '{caseRecord.CaseType}' has no reopen workflow."
+			);
+			return false;
+		}
+
+		if (TerminalStates.Find(template, caseRecord.StateId) is null)
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.InvalidTransition,
+				$"Case {caseId} is open in '{caseRecord.StateId}'; only a closed case can be reopened."
+			);
+			return false;
+		}
+
+		if (!workflow.FromStateIds.Contains(caseRecord.StateId, StringComparer.OrdinalIgnoreCase))
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.TerminalState,
+				$"Case {caseId} is closed in '{caseRecord.StateId}', which cannot be reopened."
+			);
+			return false;
+		}
+
+		if (string.IsNullOrWhiteSpace(reason))
+		{
+			failure = CaseActionResult.Failure(
+				CaseActionFailureCode.MissingDecisionField,
+				"Reopening a case requires a 'reason'."
+			);
+			return false;
+		}
+
+		reopen = workflow;
+		trimmedReason = reason.Trim();
+		return true;
 	}
 
 	public const int MaxBulkAssignCount = 100;

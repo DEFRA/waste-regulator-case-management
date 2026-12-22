@@ -120,6 +120,28 @@ public static class CaseEndpoints
 			.RequireAuthorization();
 
 		group
+			.MapPost("/{id}/reopen", Reopen)
+			.WithName("ReopenCase")
+			.WithSummary("Reopen a closed case")
+			.WithDescription(
+				"Reopens a closed case through its case type's reopen workflow, such as an accepted CSoC case. "
+					+ "The case moves to the workflow's reopened state, such as `REOPENED`, and is assigned to the "
+					+ "caller. Who closed it, when, and its decision are cleared; they stay on the timeline. A "
+					+ "`reopened` timeline entry records the caller, the previous state and `reason`, and no "
+					+ "completion event is sent. Any caseworker in the case's nation can reopen it. An open case or a "
+					+ "case type without a reopen workflow returns 400, as does a missing `reason`. A case closed in a "
+					+ "state the workflow does not reopen from, such as `CANCELLED`, returns 409, as does a concurrent "
+					+ "change."
+			)
+			.ProducesProblem(StatusCodes.Status400BadRequest)
+			.ProducesProblem(StatusCodes.Status401Unauthorized)
+			.ProducesProblem(StatusCodes.Status403Forbidden)
+			.ProducesProblem(StatusCodes.Status404NotFound)
+			.ProducesProblem(StatusCodes.Status409Conflict)
+			.WithMetadata(new RequestSizeLimitAttribute(MaxActionBodyBytes))
+			.RequireAuthorization();
+
+		group
 			.MapPost("/assign", AssignMany)
 			.WithName("AssignCases")
 			.WithSummary("Assign multiple cases to a caseworker")
@@ -516,6 +538,25 @@ public static class CaseEndpoints
 			id,
 			actionId,
 			decision,
+			actorName: body?.ActorName,
+			actorEmail: body?.ActorEmail,
+			httpContext.User,
+			cancellationToken
+		);
+		return ToHttpResult(result, engine);
+	}
+
+	internal static async Task<Results<Ok<CaseResponse>, NotFound, ProblemHttpResult>> Reopen(
+		[FromRoute, Description("Case id.")] string id,
+		ReopenCaseRequest? body,
+		HttpContext httpContext,
+		[FromServices] ICaseService engine,
+		CancellationToken cancellationToken
+	)
+	{
+		var result = await engine.ReopenAsync(
+			id,
+			body?.Reason,
 			actorName: body?.ActorName,
 			actorEmail: body?.ActorEmail,
 			httpContext.User,

@@ -56,6 +56,9 @@ internal sealed class CaseOpenApiExampleTransformer : IOpenApiDocumentTransforme
                 }
                 """),
 
+			["ReopenCase"] = JsonNode.Parse(
+				"""{ "reason": "CSoC reopened", "actorName": "Jane Smith", "actorEmail": "jane.smith@example.com" }"""),
+
 			["AssignCase"] = JsonNode.Parse(
 				"""{ "assigneeId": "caseworker-abc123", "assigneeName": "Jane Smith", "actorName": "Jane Smith" }"""),
 

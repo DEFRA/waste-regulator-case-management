@@ -46,6 +46,7 @@ public class OpenApiEndpointTests
 	[InlineData("UnassignCases")]
 	[InlineData("AddCaseNote")]
 	[InlineData("ApplyCaseAction")]
+	[InlineData("ReopenCase")]
 	public async Task Request_body_example_is_present_for_known_operation(string operationId)
 	{
 		// Drift guard for CaseOpenApiExampleTransformer: if an

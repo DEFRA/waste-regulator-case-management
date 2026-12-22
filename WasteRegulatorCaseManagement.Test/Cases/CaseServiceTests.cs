@@ -73,14 +73,15 @@ public class CaseServiceTests : IAsyncDisposable
 		string stateId = "submitted",
 		Action<Case>? configure = null,
 		string caseType = CaseType,
-		string? sourceSystemId = null
+		string? sourceSystemId = null,
+		string nation = "ENGLAND"
 	)
 	{
 		var caseRecord = new Case
 		{
 			SourceSystemId = sourceSystemId ?? Ulid.NewUlid().ToString(),
 			CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
-			Nation = "ENGLAND",
+			Nation = nation,
 			OrgId = "test-org",
 			Id = Ulid.NewUlid().ToString(),
 			CaseType = caseType,
@@ -498,6 +499,349 @@ public class CaseServiceTests : IAsyncDisposable
 			.Find(e => e.EntityId == $"case_{caseId}")
 			.SortBy(e => e.Sequence)
 			.ToListAsync(TestContext.Current.CancellationToken);
+
+	private const string ReopenReason = "Producer's evidence found to be invalid on audit";
+
+	// A closed case of a reopenable type, with an earlier closure, decision
+	// and timeline entry.
+	private async Task<Case> SeedClosedAsync(
+		string stateId,
+		CaseTemplateSnapshot? snapshot,
+		Action<Case>? configure = null,
+		string nation = "ENGLAND") =>
+		await SeedAsync(stateId: stateId, nation: nation, configure: c =>
+		{
+			c.IsTerminal = true;
+			c.ClosedById = "earlier-caseworker";
+			c.ClosedByName = "Earlier Caseworker";
+			c.ClosedAt = InitialNow;
+			c.Decision = new Dictionary<string, string> { ["reason"] = "Earlier decision" };
+			c.TemplateSnapshot = snapshot;
+			c.TemplateVersion = snapshot?.TemplateVersion;
+			c.Timeline.Add(new CaseTimelineEntry
+			{
+				Action = "state-changed",
+				ActionDisplayName = "Action applied",
+				Details = new Dictionary<string, string?> { ["toStateId"] = stateId },
+				PerformedAt = InitialNow,
+				PerformedById = "earlier-caseworker",
+				PerformedByName = "Earlier Caseworker",
+				StateId = stateId,
+			});
+			configure?.Invoke(c);
+		});
+
+	// A type with the reopenable type's main workflow and no reopen workflow.
+	private static CaseModuleConfig WithoutReopen() =>
+		TestCaseType.Create(
+			CaseType,
+			"Test type",
+			initialState: TestCaseType.ReopenableStates.First(),
+			states: TestCaseType.ReopenableStates,
+			transitions: TestCaseType.ReopenableTransitions);
+
+	private static Task<CaseActionResult> ReopenAsync(
+		CaseService service,
+		string caseId,
+		string? reason = ReopenReason,
+		string? actorName = TestCaseworkerClaims.UserName,
+		string? actorEmail = TestCaseworkerClaims.UserEmail,
+		ClaimsPrincipal? user = null) =>
+		service.ReopenAsync(caseId, reason, actorName, actorEmail, user ?? User(), TestContext.Current.CancellationToken);
+
+	[Fact]
+	public async Task Reopen_an_accepted_case_moves_it_to_the_reopened_state_assigned_to_the_caller_with_its_closure_and_decision_cleared()
+	{
+		var type = TestCaseType.Reopenable(caseType: CaseType);
+		var caseRecord = await SeedClosedAsync("accepted", CaseTemplateSnapshot.Capture(type));
+		var earlierEntry = caseRecord.Timeline.Single();
+
+		var result = await ReopenAsync(BuildService(type), caseRecord.Id, reason: $"  {ReopenReason}  ");
+
+		using var scope = new AssertionScope();
+		result.Should().BeEquivalentTo(new { IsSuccess = true, FailureCode = (CaseActionFailureCode?)null });
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Should().BeEquivalentTo(new
+		{
+			StateId = "reopened",
+			IsTerminal = false,
+			AssignedToId = TestCaseworkerClaims.UserId,
+			AssignedToName = TestCaseworkerClaims.UserName,
+			AssignedAt = (DateTime?)TickedNow,
+			AssignedBy = TestCaseworkerClaims.UserId,
+			ClosedById = (string?)null,
+			ClosedByName = (string?)null,
+			ClosedAt = (DateTime?)null,
+			Decision = (Dictionary<string, string>?)null,
+			LastModifiedAt = TickedNow,
+			Version = 1,
+		});
+		fetched.Timeline.Should().BeEquivalentTo(
+			[
+				earlierEntry,
+				new CaseTimelineEntry
+				{
+					Id = fetched.Timeline[^1].Id,
+					Action = "reopened",
+					ActionDisplayName = "Case reopened",
+					Details = new Dictionary<string, string?>
+					{
+						["fromStateId"] = "accepted",
+						["toStateId"] = "reopened",
+						["reason"] = ReopenReason,
+					},
+					PerformedAt = TickedNow,
+					PerformedById = TestCaseworkerClaims.UserId,
+					PerformedByName = TestCaseworkerClaims.UserName,
+					StateId = "reopened",
+				},
+			],
+			options => options.WithStrictOrdering());
+		(await AuditEventsForAsync(caseRecord.Id)).Should().ContainSingle()
+			.Which.Should().BeEquivalentTo(new { EventType = "reopened", CompletionEnvelope = (CaseCompletionEnvelope?)null });
+		BuildService(type).Project(fetched).AvailableActions.Should().BeEquivalentTo(
+			TestCaseType.ReopenWorkflow().Transitions,
+			options => options.WithStrictOrdering());
+	}
+
+	[Fact]
+	public async Task Reopen_a_case_closed_with_no_change_reopens_it_again_and_clears_its_old_decision()
+	{
+		var type = TestCaseType.Reopenable(caseType: CaseType);
+		var caseRecord = await SeedClosedAsync("closed-no-change", CaseTemplateSnapshot.Capture(type));
+
+		var result = await ReopenAsync(BuildService(type), caseRecord.Id);
+
+		using var scope = new AssertionScope();
+		result.IsSuccess.Should().BeTrue(result.Message);
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Should().BeEquivalentTo(new
+		{
+			StateId = "reopened",
+			IsTerminal = false,
+			AssignedToId = TestCaseworkerClaims.UserId,
+			ClosedById = (string?)null,
+			Decision = (Dictionary<string, string>?)null,
+		});
+		fetched.Timeline[^1].Details.Should().Equal(new Dictionary<string, string?>
+		{
+			["fromStateId"] = "closed-no-change",
+			["toStateId"] = "reopened",
+			["reason"] = ReopenReason,
+		});
+	}
+
+	[Fact]
+	public async Task Reopen_without_an_actor_name_assigns_the_case_to_the_caller_with_no_name()
+	{
+		var type = TestCaseType.Reopenable(caseType: CaseType);
+		var caseRecord = await SeedClosedAsync("accepted", CaseTemplateSnapshot.Capture(type));
+
+		var result = await ReopenAsync(BuildService(type), caseRecord.Id, actorName: "  ", actorEmail: null);
+
+		using var scope = new AssertionScope();
+		result.IsSuccess.Should().BeTrue(result.Message);
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Should().BeEquivalentTo(new { AssignedToId = TestCaseworkerClaims.UserId, AssignedToName = (string?)null });
+		fetched.Timeline[^1].Should().BeEquivalentTo(new { Action = "reopened", PerformedByName = (string?)null });
+	}
+
+	[Theory]
+	[InlineData("submitted", false, CaseActionFailureCode.InvalidTransition)]
+	[InlineData("reopened", false, CaseActionFailureCode.InvalidTransition)]
+	[InlineData("cancelled", true, CaseActionFailureCode.TerminalState)]
+	[InlineData("cancelled-after-reopen", true, CaseActionFailureCode.TerminalState)]
+	public async Task Reopen_is_refused_for_a_case_in_a_state_it_cannot_be_reopened_from_and_leaves_it_unchanged(
+		string stateId,
+		bool isTerminal,
+		CaseActionFailureCode expected)
+	{
+		var type = TestCaseType.Reopenable(caseType: CaseType);
+		var caseRecord = await SeedClosedAsync(stateId, CaseTemplateSnapshot.Capture(type), c => c.IsTerminal = isTerminal);
+
+		await AssertReopenRefusedAsync(BuildService(type), caseRecord.Id, expected);
+	}
+
+	[Fact]
+	public async Task Reopen_is_refused_for_a_case_type_without_a_reopen_workflow_and_leaves_the_case_unchanged()
+	{
+		var type = WithoutReopen();
+		var caseRecord = await SeedClosedAsync("accepted", CaseTemplateSnapshot.Capture(type));
+
+		await AssertReopenRefusedAsync(BuildService(type), caseRecord.Id, CaseActionFailureCode.UnknownAction);
+	}
+
+	[Fact]
+	public async Task Reopen_is_refused_as_not_found_for_a_case_in_another_nation_and_leaves_it_unchanged()
+	{
+		var type = TestCaseType.Reopenable(caseType: CaseType);
+		var caseRecord = await SeedClosedAsync("accepted", CaseTemplateSnapshot.Capture(type), nation: "WALES");
+
+		await AssertReopenRefusedAsync(BuildService(type), caseRecord.Id, CaseActionFailureCode.CaseNotFound);
+	}
+
+	[Fact]
+	public async Task Reopen_of_a_missing_case_is_refused_as_not_found()
+	{
+		var result = await ReopenAsync(BuildService(TestCaseType.Reopenable(caseType: CaseType)), Ulid.NewUlid().ToString());
+
+		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.CaseNotFound });
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData("")]
+	[InlineData("   ")]
+	public async Task Reopen_without_a_reason_is_refused_and_leaves_the_case_unchanged(string? reason)
+	{
+		var type = TestCaseType.Reopenable(caseType: CaseType);
+		var caseRecord = await SeedClosedAsync("accepted", CaseTemplateSnapshot.Capture(type));
+
+		await AssertReopenRefusedAsync(BuildService(type), caseRecord.Id, CaseActionFailureCode.MissingDecisionField, reason: reason);
+	}
+
+	[Theory]
+	[InlineData(CaseService.MaxActorNameLength + 1, 0)]
+	[InlineData(0, CaseService.MaxActorEmailLength + 1)]
+	public async Task Reopen_with_an_actor_field_over_its_limit_is_refused_and_leaves_the_case_unchanged(int nameLength, int emailLength)
+	{
+		var type = TestCaseType.Reopenable(caseType: CaseType);
+		var caseRecord = await SeedClosedAsync("accepted", CaseTemplateSnapshot.Capture(type));
+
+		await AssertReopenRefusedAsync(
+			BuildService(type),
+			caseRecord.Id,
+			CaseActionFailureCode.InvalidActor,
+			actorName: nameLength == 0 ? TestCaseworkerClaims.UserName : new string('n', nameLength),
+			actorEmail: emailLength == 0 ? TestCaseworkerClaims.UserEmail : new string('e', emailLength));
+	}
+
+	[Fact]
+	public async Task Reopen_without_a_user_id_or_a_nation_is_refused_and_leaves_the_case_unchanged()
+	{
+		var type = TestCaseType.Reopenable(caseType: CaseType);
+		var caseRecord = await SeedClosedAsync("accepted", CaseTemplateSnapshot.Capture(type));
+		var withoutNation = new ClaimsPrincipal(new ClaimsIdentity(
+			TestCaseworkerClaims.StandardClaims.Where(c => c.Type != "user:nation"),
+			"test"));
+
+		await AssertReopenRefusedAsync(BuildService(type), caseRecord.Id, CaseActionFailureCode.MissingActorIdentity, user: UserWithoutActorId());
+		await AssertReopenRefusedAsync(BuildService(type), caseRecord.Id, CaseActionFailureCode.NotAuthorized, user: withoutNation);
+	}
+
+	[Fact]
+	public async Task Reopen_returns_a_conflict_when_another_change_lands_first_and_does_not_reopen_the_case()
+	{
+		var type = TestCaseType.Reopenable(caseType: CaseType);
+		var caseRecord = await SeedClosedAsync("accepted", CaseTemplateSnapshot.Capture(type));
+
+		var result = await ReopenAsync(BuildRacingService(type, caseRecord.Id), caseRecord.Id);
+
+		using var scope = new AssertionScope();
+		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = CaseActionFailureCode.ConcurrencyConflict });
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Should().BeEquivalentTo(new
+		{
+			StateId = "accepted",
+			IsTerminal = true,
+			AssignedToId = (string?)null,
+			ClosedById = "earlier-caseworker",
+			Decision = new Dictionary<string, string> { ["reason"] = "Earlier decision" },
+		});
+		fetched.Timeline.Should().NotContain(entry => entry.Action == "reopened");
+	}
+
+	[Theory]
+	[InlineData("cancel", "cancelled-after-reopen", true)]
+	[InlineData("close-no-change", "closed-no-change", false)]
+	public async Task A_case_whose_snapshot_predates_the_reopen_workflow_is_reopened_then_closed_by_the_live_reopen_workflow(
+		string actionId,
+		string closedStateId,
+		bool publishesCompletion)
+	{
+		var type = TestCaseType.Reopenable(caseType: CaseType);
+		var preReopenSnapshot = CaseTemplateSnapshot.Capture(WithoutReopen());
+		var caseRecord = await SeedClosedAsync("accepted", preReopenSnapshot);
+		var service = BuildService(type);
+
+		var reopened = await ReopenAsync(service, caseRecord.Id);
+		var closed = await service.ApplyActionAsync(
+			caseRecord.Id,
+			actionId,
+			new Dictionary<string, string> { ["reason"] = "Decided after reopening" },
+			TestCaseworkerClaims.UserName,
+			TestCaseworkerClaims.UserEmail,
+			User(),
+			TestContext.Current.CancellationToken);
+
+		using var scope = new AssertionScope();
+		reopened.IsSuccess.Should().BeTrue(reopened.Message);
+		closed.IsSuccess.Should().BeTrue(closed.Message);
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Should().BeEquivalentTo(new
+		{
+			StateId = closedStateId,
+			IsTerminal = true,
+			AssignedToId = (string?)null,
+			ClosedById = TestCaseworkerClaims.UserId,
+			ClosedByName = TestCaseworkerClaims.UserName,
+			ClosedAt = (DateTime?)TickedNow,
+		});
+		TestAsserts.NotNull(fetched.TemplateSnapshot).Reopen.Should().BeNull();
+		var auditEvents = await AuditEventsForAsync(caseRecord.Id);
+		auditEvents.Select(e => e.EventType).Should().Equal("reopened", "state-changed");
+		auditEvents[0].CompletionEnvelope.Should().BeNull();
+		if (publishesCompletion)
+		{
+			TestAsserts.NotNull(auditEvents[1].CompletionEnvelope).StateId.Should().Be(closedStateId);
+		}
+		else
+		{
+			auditEvents[1].CompletionEnvelope.Should().BeNull();
+		}
+	}
+
+	[Fact]
+	public async Task A_case_created_in_the_cancelled_after_reopen_state_offers_no_actions_and_cannot_be_reopened()
+	{
+		var type = TestCaseType.Reopenable(caseType: CaseType);
+		var service = BuildService(type);
+		var submitted = await service.SubmitAsync(
+			type,
+			NewIntake() with { InitialStateId = "cancelled-after-reopen" },
+			"test-client",
+			AuditUser(),
+			cancellationToken: TestContext.Current.CancellationToken);
+		var caseRecord = TestAsserts.NotNull(submitted.Case);
+
+		using var scope = new AssertionScope();
+		service.Project(await GetAsync(caseRecord.Id)).AvailableActions.Should().BeEmpty();
+		await AssertReopenRefusedAsync(service, caseRecord.Id, CaseActionFailureCode.TerminalState);
+	}
+
+	private async Task AssertReopenRefusedAsync(
+		CaseService service,
+		string caseId,
+		CaseActionFailureCode expected,
+		string? reason = ReopenReason,
+		string? actorName = TestCaseworkerClaims.UserName,
+		string? actorEmail = TestCaseworkerClaims.UserEmail,
+		ClaimsPrincipal? user = null)
+	{
+		var before = await _clientFactory.GetCollection<Case>("cases")
+			.Find(c => c.Id == caseId)
+			.SingleAsync(TestContext.Current.CancellationToken);
+
+		var result = await ReopenAsync(service, caseId, reason, actorName, actorEmail, user);
+
+		var after = await _clientFactory.GetCollection<Case>("cases")
+			.Find(c => c.Id == caseId)
+			.SingleAsync(TestContext.Current.CancellationToken);
+		using var scope = new AssertionScope();
+		result.Should().BeEquivalentTo(new { IsSuccess = false, FailureCode = expected });
+		after.Should().BeEquivalentTo(before);
+		(await AuditEventsForAsync(caseId)).Where(e => e.EventType == "reopened").Should().BeEmpty();
+	}
 
 	[Fact]
 	public async Task ApplyAction_that_does_not_complete_the_case_keeps_its_assignee()
