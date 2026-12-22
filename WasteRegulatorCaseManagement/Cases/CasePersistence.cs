@@ -254,11 +254,29 @@ public sealed class CasePersistence
 			clauses.Add(builder.In(w => w.StateId, stateIds));
 		}
 
-		var search = query.NormalisedSearch;
-		if (!string.IsNullOrEmpty(search))
+		var organisationSearch = query.NormalisedOrganisationSearch;
+		if (!string.IsNullOrEmpty(organisationSearch))
 		{
-			var escaped = System.Text.RegularExpressions.Regex.Escape(search);
-			clauses.Add(builder.Regex("_id", new MongoDB.Bson.BsonRegularExpression($"^{escaped}", "i")));
+			clauses.Add(OrganisationSearchFilter(organisationSearch));
+		}
+		else
+		{
+			var search = query.NormalisedSearch;
+			if (!string.IsNullOrEmpty(search))
+			{
+				var escaped = System.Text.RegularExpressions.Regex.Escape(search);
+				clauses.Add(builder.Regex("_id", new MongoDB.Bson.BsonRegularExpression($"^{escaped}", "i")));
+			}
+		}
+
+		if (query.RelevantYear is { } relevantYear)
+		{
+			clauses.Add(
+				builder.Eq(
+					"displayData.obligationYear.value",
+					relevantYear.ToString(System.Globalization.CultureInfo.InvariantCulture)
+				)
+			);
 		}
 
 		if (query.AssignedTo is { Count: > 0 } assignedTo)
@@ -291,6 +309,17 @@ public sealed class CasePersistence
 		// other item is.
 
 		return clauses.Count == 0 ? builder.Empty : builder.And(clauses);
+	}
+
+	private static FilterDefinition<Case> OrganisationSearchFilter(string search)
+	{
+		var escaped = System.Text.RegularExpressions.Regex.Escape(search);
+		var pattern = new MongoDB.Bson.BsonRegularExpression(escaped, "i");
+		var builder = Builders<Case>.Filter;
+		return builder.Or(
+			builder.Regex("displayData.organisationName.value", pattern),
+			builder.Regex("displayData.organisationReference.value", pattern)
+		);
 	}
 
 	private static FilterDefinition<Case> AssignedToFilter(CaseAssignedTo assignedTo, string? callerUserId) =>

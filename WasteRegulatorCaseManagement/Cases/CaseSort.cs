@@ -18,13 +18,20 @@ internal static class CaseSort
 {
 	internal const string StatusToken = "status";
 
+	internal const string DateSubmittedToken = "datesubmitted";
+
+	internal static bool IsSearchSortToken(string? sortToken) =>
+		sortToken?.Trim().ToLowerInvariant() == DateSubmittedToken;
+
 	// Computed fields injected by an $addFields stage, removed ($unset)
 	// before the aggregation result is deserialised to Case.
 	internal const string RankField = "_sortRank";
 
+	internal const string DateSubmittedSortField = "_sortDateSubmitted";
+
 	/// <summary>Every computed field name this helper can inject; always $unset before deserialising.</summary>
 	internal static readonly IReadOnlyList<string> ComputedFields =
-		[RankField];
+		[RankField, DateSubmittedSortField];
 
 	// Rank assigned to any state id the registry does not know about, so
 	// unexpected states sort last under a Status sort rather than colliding
@@ -47,12 +54,9 @@ internal static class CaseSort
 		var next = 0;
 		foreach (var type in registry.Types.OrderBy(type => type.CaseType, StringComparer.Ordinal))
 		{
-			foreach (var state in type.AllStates())
+			foreach (var state in type.AllStates().Where(state => !rank.ContainsKey(state.Id)))
 			{
-				if (!rank.ContainsKey(state.Id))
-				{
-					rank[state.Id] = next++;
-				}
+				rank[state.Id] = next++;
 			}
 		}
 		return rank;
@@ -77,8 +81,30 @@ internal static class CaseSort
 		return sortToken?.Trim().ToLowerInvariant() switch
 		{
 			StatusToken => BuildStatusStages(descendingOverride, statusRank),
+			DateSubmittedToken => BuildDateSubmittedStages(descendingOverride),
 			_ => null
 		};
+	}
+
+	private static (BsonDocument, BsonDocument) BuildDateSubmittedStages(bool? descendingOverride)
+	{
+		// Default newest declaration date first (matches CSoC search DateSubmitted desc).
+		var dir = descendingOverride == false ? 1 : -1;
+		var addFields = new BsonDocument(
+			DateSubmittedSortField,
+			new BsonDocument(
+				"$convert",
+				new BsonDocument
+				{
+					{ "input", "$displayData.dateSubmitted.value" },
+					{ "to", "date" },
+					{ "onError", "$submittedAt" },
+					{ "onNull", "$submittedAt" },
+				}
+			)
+		);
+		var sort = StableSort(DateSubmittedSortField, dir);
+		return (addFields, sort);
 	}
 
 	private static (BsonDocument?, BsonDocument) BuildStatusStages(

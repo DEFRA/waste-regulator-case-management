@@ -120,6 +120,7 @@ You will need to add the relevant secrets to be able to use it against cdp-dev.
 | GET    | `/documentation`                 | Anyone                    | ReDoc API documentation                |
 | POST   | `/cases`                         | Case Intake Processor     | Create a case for a submission         |
 | GET    | `/cases`                         | Caseworker                | List cases in the caller's nation      |
+| GET    | `/cases/search`                  | Caseworker                | Search cases by organisation name or ID |
 | GET    | `/cases/{id}`                    | Caseworker                | Get a case                             |
 | POST   | `/cases/{id}/actions/{actionId}` | Caseworker                | Apply an action, such as `accept`      |
 | POST   | `/cases/{id}/reopen`             | Caseworker                | Reopen a closed case                   |

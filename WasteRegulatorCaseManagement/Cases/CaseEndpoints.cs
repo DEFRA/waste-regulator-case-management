@@ -72,6 +72,21 @@ public static class CaseEndpoints
 			.RequireAuthorization(CaseIntakePolicy.Name);
 
 		group
+			.MapGet("/search", Search)
+			.WithName("SearchCases")
+			.WithSummary("Search the cases in the caller's nation")
+			.WithDescription(
+				"Returns a page of the caller's nation whose organisation name or organisation ID contains "
+					+ "`search`, ignoring case. `search` is required. Filters combine: a case is returned only if it "
+					+ "matches every filter supplied. `relevantYear` keeps cases for that obligation year. "
+					+ "By default results are ordered by declaration date submitted (`displayData.dateSubmitted`), "
+					+ "newest first; override with `sort=dateSubmitted` and `dir=asc|desc`."
+			)
+			.ProducesProblem(StatusCodes.Status400BadRequest)
+			.ProducesProblem(StatusCodes.Status403Forbidden)
+			.RequireAuthorization();
+
+		group
 			.MapGet("/{id}", GetById)
 			.WithName("GetCaseById")
 			.WithSummary("Get a case")
@@ -501,6 +516,48 @@ public static class CaseEndpoints
 			);
 		}
 
+		return await ListPage(query, persistence, engine, cancellationToken);
+	}
+
+	internal static async Task<Results<Ok<CaseListResponse>, ProblemHttpResult>> Search(
+		[AsParameters] CaseSearchRequest request,
+		HttpContext httpContext,
+		[FromServices] ICasePersistence persistence,
+		[FromServices] ICaseService engine,
+		CancellationToken cancellationToken
+	)
+	{
+		if (CaseNationScope.CallerNation(httpContext.User) is not { } nation)
+		{
+			return NationRequired();
+		}
+
+		if (string.IsNullOrWhiteSpace(request.Search))
+		{
+			return BadRequest(InvalidRequestTitle, "'search' is required and must be a non-empty string.");
+		}
+
+		var query = CaseQueryBinding.FromSearchRequest(request) with { Nation = nation };
+
+		if (query.ExceedsPageCap)
+		{
+			return TypedResults.Problem(
+				title: "Page out of range",
+				detail: $"'page' must be <= {CaseQuery.MaxPage}.",
+				statusCode: StatusCodes.Status400BadRequest
+			);
+		}
+
+		return await ListPage(query, persistence, engine, cancellationToken);
+	}
+
+	private static async Task<Ok<CaseListResponse>> ListPage(
+		CaseQuery query,
+		ICasePersistence persistence,
+		ICaseService engine,
+		CancellationToken cancellationToken
+	)
+	{
 		var casePage = await persistence.QueryAsync(query, cancellationToken);
 
 		var items = casePage
