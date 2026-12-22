@@ -115,12 +115,9 @@ internal static class CaseSort
 		var next = 0;
 		foreach (var type in registry.Types.OrderBy(type => type.CaseType, StringComparer.Ordinal))
 		{
-			foreach (var state in type.States)
+			foreach (var state in type.States.Where(state => !rank.ContainsKey(state.Id)))
 			{
-				if (!rank.ContainsKey(state.Id))
-				{
-					rank[state.Id] = next++;
-				}
+				rank[state.Id] = next++;
 			}
 		}
 		return rank;

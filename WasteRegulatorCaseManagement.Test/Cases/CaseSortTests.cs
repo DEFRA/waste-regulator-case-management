@@ -132,8 +132,9 @@ public class CaseSortTests
 		// column's $addFields stage, not merely that some stage came back.
 		var stages = CaseSort.BuildStages(token, descendingOverride: null, s_rank);
 
-		stages.Should().NotBeNull();
-		stages!.Value.AddFields!.Contains(expectedComputedField).Should().BeTrue(
+		Assert.NotNull(stages);
+		Assert.NotNull(stages.Value.AddFields);
+		stages.Value.AddFields.Contains(expectedComputedField).Should().BeTrue(
 			$"Token '{token}' should resolve to the stage adding '{expectedComputedField}'.");
 	}
 
@@ -149,8 +150,10 @@ public class CaseSortTests
 	{
 		var stages = CaseSort.BuildStages("status", descendingOverride: null, s_rank);
 
-		var (addFields, sort) = stages!.Value;
-		var switchDoc = addFields![CaseSort.RankField]["$switch"].AsBsonDocument;
+		Assert.NotNull(stages);
+		var (addFields, sort) = stages.Value;
+		Assert.NotNull(addFields);
+		var switchDoc = addFields[CaseSort.RankField]["$switch"].AsBsonDocument;
 		var branches = switchDoc["branches"].AsBsonArray;
 		branches.Count.Should().Be(3);
 		using var scope = new AssertionScope();
@@ -358,6 +361,7 @@ public class CaseSortTests
 	[InlineData("assignee", true)]
 	[InlineData("submitted", false)]
 	[InlineData("submittedAt", false)]
+	[InlineData("dateSubmitted", false)]
 	[InlineData("nonsense", false)]
 	public void IsValidToken_accepts_only_blank_or_a_known_sort(string? token, bool expected)
 	{

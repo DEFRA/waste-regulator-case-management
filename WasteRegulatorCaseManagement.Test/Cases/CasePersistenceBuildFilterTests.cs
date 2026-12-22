@@ -148,6 +148,28 @@ public class CasePersistenceBuildFilterTests
 	}
 
 	[Fact]
+	public void OrganisationSearchMatchesNameOrReferencePartiallyAndIgnoresCase()
+	{
+		var doc = Render(new CaseQuery(OrganisationSearch: "  Hal.ton  ", Search: "ignored-id"));
+
+		var branches = doc["$or"].AsBsonArray;
+		using var scope = new AssertionScope();
+		branches.Should().HaveCount(2);
+		branches[0]["displayData.organisationName.value"].AsBsonRegularExpression.Pattern.Should().Be(@"Hal\.ton");
+		branches[0]["displayData.organisationName.value"].AsBsonRegularExpression.Options.Should().Be("i");
+		branches[1]["displayData.organisationReference.value"].AsBsonRegularExpression.Pattern.Should().Be(@"Hal\.ton");
+		doc.Contains("_id").Should().BeFalse();
+	}
+
+	[Fact]
+	public void RelevantYearFiltersTheObligationYearInDisplayData()
+	{
+		var doc = Render(new CaseQuery(RelevantYear: 2026));
+
+		doc["displayData.obligationYear.value"].AsString.Should().Be("2026");
+	}
+
+	[Fact]
 	public void AssignedToSelfRendersAsEqualityWithTheCaller()
 	{
 		// Act

@@ -21,6 +21,22 @@ internal static class CaseQueryBinding
 			AssignedTo: AssignedTo(request.AssignedTo)
 		);
 
+	/// <summary>
+	/// Search only sorts by date, so any other <c>sort</c> is treated as
+	/// <c>date</c>.
+	/// </summary>
+	public static CaseQuery FromSearchRequest(CaseSearchRequest request) =>
+		new(
+			CaseTypes: Values(request.CaseType),
+			OrganisationSearch: Value(request.Search),
+			RelevantYear: request.RelevantYear,
+			Page: request.Page ?? 1,
+			PageSize: request.PageSize ?? CaseQuery.DefaultPageSize,
+			ProducerTypes: Values(request.ProducerType),
+			Sort: CaseSort.DateToken,
+			SortDescending: CaseSort.Descending(request.Dir)
+		);
+
 	private static IReadOnlyCollection<CaseAssignedTo>? AssignedTo(string[]? values) =>
 		Values(values)?.Select(value => value switch
 		{
