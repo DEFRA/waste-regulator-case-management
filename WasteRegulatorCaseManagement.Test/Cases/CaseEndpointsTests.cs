@@ -2383,6 +2383,195 @@ public class CaseEndpointsTests
 		item.OrgId.Should().Be("org-nobody");
 	}
 
+	[Fact]
+	public async Task Get_list_by_the_reopened_state_returns_only_reopened_cases()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		await SubmitCSoCCaseAsync(client, Ulid.NewUlid().ToString(), cancellationToken);
+		await SubmitClosedCSoCCaseAsync(client, "ACCEPTED", cancellationToken);
+		await SubmitClosedCSoCCaseAsync(client, "CANCELLED_AFTER_REOPEN", cancellationToken);
+		var reopenedId = await ReopenedCSoCCaseAsync(client, cancellationToken);
+
+		var items = await ListAsync(client, "/cases?stateId=REOPENED", cancellationToken);
+
+		items.Should().BeEquivalentTo([new { Id = reopenedId, StateId = "REOPENED", IsTerminal = false }]);
+	}
+
+	[Fact]
+	public async Task Get_list_by_the_three_reopen_states_returns_every_reopened_case_including_one_loaded_cancelled_after_reopen()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		await SubmitCSoCCaseAsync(client, Ulid.NewUlid().ToString(), cancellationToken);
+		await SubmitClosedCSoCCaseAsync(client, "ACCEPTED", cancellationToken);
+		await SubmitClosedCSoCCaseAsync(client, "CANCELLED", cancellationToken);
+		var reopenedId = await ReopenedCSoCCaseAsync(client, cancellationToken);
+		var cancelledId = await ClosedAfterReopenCSoCCaseAsync(client, "cancel", cancellationToken);
+		var closedNoChangeId = await ClosedAfterReopenCSoCCaseAsync(client, "close-no-change", cancellationToken);
+		var loadedId = await SubmitClosedCSoCCaseAsync(client, "CANCELLED_AFTER_REOPEN", cancellationToken);
+
+		var items = await ListAsync(
+			client,
+			"/cases?stateId=REOPENED&stateId=CANCELLED_AFTER_REOPEN&stateId=CLOSED_NO_CHANGE",
+			cancellationToken);
+
+		items.Should().BeEquivalentTo(
+		[
+			new { Id = reopenedId, StateId = "REOPENED" },
+			new { Id = cancelledId, StateId = "CANCELLED_AFTER_REOPEN" },
+			new { Id = closedNoChangeId, StateId = "CLOSED_NO_CHANGE" },
+			new { Id = loadedId, StateId = "CANCELLED_AFTER_REOPEN" },
+		]);
+	}
+
+	[Fact]
+	public async Task Get_list_by_isTerminal_lists_reopened_cases_as_open_and_cases_closed_after_reopening_as_concluded()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var submittedId = await SubmitCSoCCaseAsync(client, Ulid.NewUlid().ToString(), cancellationToken);
+		var acceptedId = await SubmitClosedCSoCCaseAsync(client, "ACCEPTED", cancellationToken);
+		var reopenedId = await ReopenedCSoCCaseAsync(client, cancellationToken);
+		var cancelledId = await ClosedAfterReopenCSoCCaseAsync(client, "cancel", cancellationToken);
+		var closedNoChangeId = await ClosedAfterReopenCSoCCaseAsync(client, "close-no-change", cancellationToken);
+
+		var open = await ListAsync(client, "/cases?isTerminal=false", cancellationToken);
+		var concluded = await ListAsync(client, "/cases?isTerminal=true", cancellationToken);
+
+		using var scope = new AssertionScope();
+		open.Should().BeEquivalentTo(
+		[
+			new { Id = submittedId, StateId = "SUBMITTED", IsTerminal = false },
+			new { Id = reopenedId, StateId = "REOPENED", IsTerminal = false },
+		]);
+		concluded.Should().BeEquivalentTo(
+		[
+			new { Id = acceptedId, StateId = "ACCEPTED", IsTerminal = true },
+			new { Id = cancelledId, StateId = "CANCELLED_AFTER_REOPEN", IsTerminal = true },
+			new { Id = closedNoChangeId, StateId = "CLOSED_NO_CHANGE", IsTerminal = true },
+		]);
+	}
+
+	[Fact]
+	public async Task Get_list_by_assignedTo_finds_a_reopened_case_unassigned_and_then_assigned()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		using var otherClient = factory.CreateClient();
+		otherClient.DefaultRequestHeaders.Remove("x-cdp-user-id");
+		otherClient.DefaultRequestHeaders.Add("x-cdp-user-id", "alice-1");
+		var caseId = await ReopenedCSoCCaseAsync(client, cancellationToken);
+		var unassign = await client.PostAsJsonAsync($"/cases/{caseId}/unassign", new { actorName = "Sam Patel" }, cancellationToken);
+
+		var unassignedNobody = await ListIdsAsync(client, "/cases?assignedTo=nobody", cancellationToken);
+		var unassignedSelf = await ListIdsAsync(client, "/cases?assignedTo=self", cancellationToken);
+		var unassignedOthers = await ListIdsAsync(client, "/cases?assignedTo=others", cancellationToken);
+
+		var assign = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/assign",
+			new { assigneeId = TestCaseworkerClaims.UserId, assigneeName = "Sam Patel", actorName = "Sam Patel" },
+			cancellationToken
+		);
+
+		var assignedNobody = await ListIdsAsync(client, "/cases?assignedTo=nobody", cancellationToken);
+		var assignedSelf = await ListIdsAsync(client, "/cases?assignedTo=self", cancellationToken);
+		var assignedOthersForAssignee = await ListIdsAsync(client, "/cases?assignedTo=others", cancellationToken);
+		var assignedSelfForSomeoneElse = await ListIdsAsync(otherClient, "/cases?assignedTo=self", cancellationToken);
+		var assignedOthersForSomeoneElse = await ListIdsAsync(otherClient, "/cases?assignedTo=others", cancellationToken);
+
+		using var scope = new AssertionScope();
+		new[] { unassign.StatusCode, assign.StatusCode }.Should().AllBeEquivalentTo(HttpStatusCode.OK);
+		unassignedNobody.Should().Equal(caseId);
+		unassignedSelf.Should().BeEmpty();
+		unassignedOthers.Should().BeEmpty();
+		assignedNobody.Should().BeEmpty();
+		assignedSelf.Should().Equal(caseId);
+		assignedOthersForAssignee.Should().BeEmpty();
+		assignedSelfForSomeoneElse.Should().BeEmpty();
+		assignedOthersForSomeoneElse.Should().Equal(caseId);
+	}
+
+	[Fact]
+	public async Task Get_list_offers_cancel_and_close_no_change_on_a_reopened_case()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var caseId = await ReopenedCSoCCaseAsync(client, cancellationToken);
+
+		var items = await ListAsync(client, "/cases", cancellationToken);
+
+		items.Should().ContainSingle().Which.Should().BeEquivalentTo(
+			new
+			{
+				Id = caseId,
+				AvailableActions = new[]
+				{
+					new { ActionId = "cancel", DisplayName = "Cancel" },
+					new { ActionId = "close-no-change", DisplayName = "Close with no change" },
+				},
+			},
+			options => options.WithStrictOrdering());
+	}
+
+	[Fact]
+	public async Task Get_list_sorted_by_status_puts_the_reopen_states_after_the_main_states_in_declared_order()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		// Submitted in status order, so the default newest-first order is the reverse.
+		await SubmitCSoCCaseAsync(client, Ulid.NewUlid().ToString(), cancellationToken);
+		await SubmitClosedCSoCCaseAsync(client, "ACCEPTED", cancellationToken);
+		await SubmitClosedCSoCCaseAsync(client, "CANCELLED", cancellationToken);
+		await ReopenedCSoCCaseAsync(client, cancellationToken);
+		await ClosedAfterReopenCSoCCaseAsync(client, "cancel", cancellationToken);
+		await ClosedAfterReopenCSoCCaseAsync(client, "close-no-change", cancellationToken);
+
+		var items = await ListAsync(client, "/cases?sort=status", cancellationToken);
+
+		items.Select(item => item.StateId).Should().Equal(
+			"SUBMITTED", "ACCEPTED", "CANCELLED", "REOPENED", "CANCELLED_AFTER_REOPEN", "CLOSED_NO_CHANGE");
+	}
+
+	// An accepted CSoC case, reopened by the caller, who is then its assignee.
+	private static async Task<string> ReopenedCSoCCaseAsync(HttpClient client, CancellationToken cancellationToken)
+	{
+		var caseId = await SubmitClosedCSoCCaseAsync(client, "ACCEPTED", cancellationToken);
+		var response = await client.PostAsJsonAsync($"/cases/{caseId}/reopen", s_reopenBody, cancellationToken);
+		response.EnsureSuccessStatusCode();
+		return caseId;
+	}
+
+	private static async Task<string> ClosedAfterReopenCSoCCaseAsync(
+		HttpClient client,
+		string actionId,
+		CancellationToken cancellationToken)
+	{
+		var caseId = await ReopenedCSoCCaseAsync(client, cancellationToken);
+		var response = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/actions/{actionId}",
+			new { decision = new { reason = "Evidence checked again" }, actorName = "Sam Patel", actorEmail = "sam.patel@example.gov.uk" },
+			cancellationToken
+		);
+		response.EnsureSuccessStatusCode();
+		return caseId;
+	}
+
+	private static async Task<IReadOnlyCollection<CaseListItemResponse>> ListAsync(
+		HttpClient client,
+		string url,
+		CancellationToken cancellationToken) =>
+		TestAsserts.NotNull(await client.GetFromJsonAsync<CaseListResponse>(url, cancellationToken)).Items;
+
+	private static async Task<string[]> ListIdsAsync(HttpClient client, string url, CancellationToken cancellationToken) =>
+		(await ListAsync(client, url, cancellationToken)).Select(item => item.Id).ToArray();
+
 	private static Case ListedCase(
 		string orgId,
 		string stateId,

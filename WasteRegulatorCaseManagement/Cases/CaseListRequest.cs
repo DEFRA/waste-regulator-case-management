@@ -14,7 +14,7 @@ internal sealed class CaseListRequest
 	public string[]? CaseType { get; init; }
 
 	[FromQuery(Name = "stateId")]
-	[Description("Only cases in this state. Repeat to match any of several.")]
+	[Description("Only cases in this state, one of the case type's main or reopen states, such as `REOPENED`. Repeat to match any of several.")]
 	public string[]? StateId { get; init; }
 
 	[FromQuery(Name = "search")]
@@ -43,7 +43,7 @@ internal sealed class CaseListRequest
 	public bool? IsTerminal { get; init; }
 
 	[FromQuery(Name = "sort")]
-	[Description("`status` orders the cases by their case type's states, in the order the case type declares them.")]
+	[Description("`status` orders the cases by their case type's states, in the order the case type declares them, with the reopen states after the main states.")]
 	public string? Sort { get; init; }
 
 	[FromQuery(Name = "dir")]
