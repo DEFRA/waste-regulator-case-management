@@ -11,16 +11,24 @@ internal static class CaseQueryBinding
 			CaseTypes: Values(request.CaseType),
 			StateIds: Values(request.StateId),
 			Search: Value(request.Search),
-			AssigneeId: Value(request.AssigneeId),
-			UnassignedOnly: request.Unassigned ?? false,
 			Page: request.Page ?? 1,
 			PageSize: request.PageSize ?? CaseQuery.DefaultPageSize,
 			Sort: Value(request.Sort),
 			SortDescending: CaseSort.Descending(request.Dir),
 			OrgId: Value(request.OrgId),
 			ProducerTypes: Values(request.ProducerType),
-			IsTerminal: request.IsTerminal
+			IsTerminal: request.IsTerminal,
+			AssignedTo: AssignedTo(request.AssignedTo)
 		);
+
+	private static IReadOnlyCollection<CaseAssignedTo>? AssignedTo(string[]? values) =>
+		Values(values)?.Select(value => value switch
+		{
+			"self" => CaseAssignedTo.Self,
+			"others" => CaseAssignedTo.Others,
+			"nobody" => CaseAssignedTo.Nobody,
+			_ => throw new BadHttpRequestException("'assignedTo' must be one of self, others, nobody."),
+		}).ToList();
 
 	/// <summary>
 	/// Why the request's <c>sort</c> or <c>dir</c> cannot be served, or

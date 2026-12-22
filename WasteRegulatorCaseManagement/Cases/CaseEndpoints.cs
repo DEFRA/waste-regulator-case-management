@@ -90,7 +90,8 @@ public static class CaseEndpoints
 			.WithDescription(
 				"Returns a page of the cases in the caller's nation, without their timelines, newest "
 					+ "submission first unless `sort` is given. Filters combine: a case is listed only if it "
-					+ "matches every filter supplied."
+					+ "matches every filter supplied. `assignedTo=self` and `assignedTo=others` are relative to "
+					+ "the caller's user id, and return 400 without one."
 			)
 			.ProducesProblem(StatusCodes.Status400BadRequest)
 			.ProducesProblem(StatusCodes.Status403Forbidden)
@@ -459,10 +460,22 @@ public static class CaseEndpoints
 			);
 		}
 
+		var callerUserId = httpContext.User.FindFirstValue("user:id");
 		var query = CaseQueryBinding.FromRequest(request) with
 		{
 			Nation = nation,
+			CallerUserId = string.IsNullOrWhiteSpace(callerUserId) ? null : callerUserId,
 		};
+
+		if (query.CallerUserId is null
+			&& query.AssignedTo is { } assignedTo
+			&& (assignedTo.Contains(CaseAssignedTo.Self) || assignedTo.Contains(CaseAssignedTo.Others)))
+		{
+			return BadRequest(
+				InvalidRequestTitle,
+				"'assignedTo=self' and 'assignedTo=others' require a 'user:id' claim identifying the caller."
+			);
+		}
 
 		if (query.ExceedsPageCap)
 		{

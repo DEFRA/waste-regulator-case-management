@@ -303,7 +303,8 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 		string stateId = "submitted",
 		int submittedMinutesAgo = 0,
 		string? organisationName = null,
-		string? assigneeName = null
+		string? assigneeName = null,
+		string? assignedToId = null
 	)
 	{
 		var now = _time.GetUtcNow().UtcDateTime;
@@ -321,12 +322,39 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 			DisplayData = organisationName is null
 				? []
 				: new() { ["organisationName"] = new CaseDisplayField(organisationName, "string") },
+			AssignedToId = assignedToId,
 		};
 		await _clientFactory.GetCollection<Case>("cases").InsertOneAsync(item, cancellationToken: TestContext.Current.CancellationToken);
 	}
 
 	private static string[] OrgOrder(CasePage page) =>
 		page.Items.Select(i => i.OrgId).ToArray();
+
+	[Theory]
+	[InlineData(new[] { CaseAssignedTo.Self }, new[] { "mine" })]
+	[InlineData(new[] { CaseAssignedTo.Others }, new[] { "theirs" })]
+	[InlineData(new[] { CaseAssignedTo.Nobody }, new[] { "unassigned" })]
+	[InlineData(new[] { CaseAssignedTo.Self, CaseAssignedTo.Nobody }, new[] { "mine", "unassigned" })]
+	public async Task QueryAsync_filters_by_assignee_relative_to_the_caller(
+		CaseAssignedTo[] assignedTo,
+		string[] expectedOrgIds
+	)
+	{
+		// Arrange
+		var ct = TestContext.Current.CancellationToken;
+		await SeedAsync("mine", submittedMinutesAgo: 0, assignedToId: "alice-1");
+		await SeedAsync("theirs", submittedMinutesAgo: 10, assignedToId: "bob-2");
+		await SeedAsync("unassigned", submittedMinutesAgo: 20);
+
+		// Act
+		var page = await _persistence.QueryAsync(
+			new CaseQuery(AssignedTo: assignedTo, CallerUserId: "alice-1"),
+			ct
+		);
+
+		// Assert
+		OrgOrder(page).Should().Equal(expectedOrgIds);
+	}
 
 	[Fact]
 	public async Task QueryAsync_default_sort_is_newest_submitted_first()

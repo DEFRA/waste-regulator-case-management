@@ -16,17 +16,6 @@ namespace WasteRegulatorCaseManagement.Cases;
 /// Matched case-insensitively against the start of <see cref="Case.Id"/>, so a
 /// full or partial id finds the case. Whitespace-only values are ignored.
 /// </param>
-/// <param name="AssigneeId">
-/// Restrict to items assigned to this user id. Empty/null means "any
-/// assignee". Mutually combinable with <paramref name="UnassignedOnly"/>:
-/// supplying both narrows to the union (assigned to id OR unassigned),
-/// which is the natural shape for a "show me my work and anything still up
-/// for grabs" view.
-/// </param>
-/// <param name="UnassignedOnly">
-/// When <c>true</c>, restricts to items that have no assignee. Combined with
-/// <paramref name="AssigneeId"/> as described above.
-/// </param>
 /// <param name="Page">1-based page number. Coerced to a minimum of 1.</param>
 /// <param name="PageSize">Page size. Coerced into [<see cref="MinPageSize"/>, <see cref="MaxPageSize"/>].</param>
 /// <param name="Nation">
@@ -44,12 +33,19 @@ namespace WasteRegulatorCaseManagement.Cases;
 /// <c>true</c> restricts to concluded cases, <c>false</c> to open ones;
 /// <c>null</c> means both.
 /// </param>
+/// <param name="AssignedTo">
+/// Restrict to cases whose assignee, relative to <paramref name="CallerUserId"/>,
+/// is any in this set. Empty/null means "any assignee".
+/// </param>
+/// <param name="CallerUserId">
+/// The user <see cref="CaseAssignedTo.Self"/> and
+/// <see cref="CaseAssignedTo.Others"/> are relative to. Set from the caller's
+/// <c>user:id</c> claim, never from the query string.
+/// </param>
 public sealed record CaseQuery(
 	IReadOnlyCollection<string>? CaseTypes = null,
 	IReadOnlyCollection<string>? StateIds = null,
 	string? Search = null,
-	string? AssigneeId = null,
-	bool UnassignedOnly = false,
 	int Page = 1,
 	int PageSize = 20,
 	string? Nation = null,
@@ -57,7 +53,9 @@ public sealed record CaseQuery(
 	bool? SortDescending = null,
 	string? OrgId = null,
 	bool? IsTerminal = null,
-	IReadOnlyCollection<string>? ProducerTypes = null)
+	IReadOnlyCollection<string>? ProducerTypes = null,
+	IReadOnlyCollection<CaseAssignedTo>? AssignedTo = null,
+	string? CallerUserId = null)
 {
 	public const int DefaultPageSize = 20;
 	public const int MinPageSize = 1;
@@ -88,10 +86,6 @@ public sealed record CaseQuery(
 	/// <summary>Trimmed search needle, or <c>null</c> if blank/whitespace.</summary>
 	public string? NormalisedSearch =>
 		string.IsNullOrWhiteSpace(Search) ? null : Search.Trim();
-
-	/// <summary>Trimmed assignee id, or <c>null</c> if blank/whitespace.</summary>
-	public string? NormalisedAssigneeId =>
-		string.IsNullOrWhiteSpace(AssigneeId) ? null : AssigneeId.Trim();
 
 	/// <summary>Trimmed organisation id, or <c>null</c> if blank/whitespace.</summary>
 	public string? NormalisedOrgId =>

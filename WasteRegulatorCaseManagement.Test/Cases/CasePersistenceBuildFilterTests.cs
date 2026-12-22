@@ -148,39 +148,77 @@ public class CasePersistenceBuildFilterTests
 	}
 
 	[Fact]
-	public void AssigneeIdAloneRendersAsEquality()
+	public void AssignedToSelfRendersAsEqualityWithTheCaller()
 	{
-		var doc = Render(new CaseQuery(AssigneeId: " user-1 "));
+		// Act
+		var doc = Render(new CaseQuery(AssignedTo: [CaseAssignedTo.Self], CallerUserId: "alice-1"));
 
-		doc["assignedToId"].AsString.Should().Be("user-1");
+		// Assert
+		doc.Should().Equal(new BsonDocument("$or", new BsonArray { new BsonDocument("assignedToId", "alice-1") }));
 	}
 
 	[Fact]
-	public void UnassignedOnlyAloneRendersAsNullEquality()
+	public void AssignedToOthersExcludesTheCallerAndUnassigned()
 	{
-		var doc = Render(new CaseQuery(UnassignedOnly: true));
+		// Act
+		var doc = Render(new CaseQuery(AssignedTo: [CaseAssignedTo.Others], CallerUserId: "alice-1"));
 
-		doc["assignedToId"].Should().Be(BsonNull.Value);
+		// Assert
+		doc.Should().Equal(
+			new BsonDocument(
+				"$or",
+				new BsonArray
+				{
+					new BsonDocument(
+						"assignedToId",
+						new BsonDocument("$nin", new BsonArray { BsonNull.Value, "alice-1" })
+					),
+				}
+			)
+		);
 	}
 
 	[Fact]
-	public void AssigneeIdWithUnassignedOnlyRendersAsOr()
+	public void AssignedToNobodyRendersAsNullEquality()
 	{
-		var doc = Render(new CaseQuery(AssigneeId: "user-1", UnassignedOnly: true));
+		// Act
+		var doc = Render(new CaseQuery(AssignedTo: [CaseAssignedTo.Nobody], CallerUserId: "alice-1"));
 
-		var or = doc["$or"].AsBsonArray;
-		or.Count.Should().Be(2);
-		using var scope = new AssertionScope();
-		or[0]["assignedToId"].AsString.Should().Be("user-1");
-		or[1]["assignedToId"].Should().Be(BsonNull.Value);
+		// Assert
+		doc.Should().Equal(new BsonDocument("$or", new BsonArray { new BsonDocument("assignedToId", BsonNull.Value) }));
 	}
 
 	[Fact]
-	public void BlankAssigneeIdIsIgnored()
+	public void SeveralAssignedToValuesRenderAsOr()
 	{
-		var doc = Render(new CaseQuery(AssigneeId: "   "));
+		// Act
+		var doc = Render(
+			new CaseQuery(AssignedTo: [CaseAssignedTo.Self, CaseAssignedTo.Nobody], CallerUserId: "alice-1")
+		);
 
-		doc.Should().BeEmpty();
+		// Assert
+		doc.Should().Equal(
+			new BsonDocument(
+				"$or",
+				new BsonArray
+				{
+					new BsonDocument("assignedToId", "alice-1"),
+					new BsonDocument("assignedToId", BsonNull.Value),
+				}
+			)
+		);
+	}
+
+	[Theory]
+	[InlineData(CaseAssignedTo.Self)]
+	[InlineData(CaseAssignedTo.Others)]
+	public void AssignedToRelativeToTheCallerThrowsWithoutACaller(CaseAssignedTo assignedTo)
+	{
+		// Act
+		var render = () => Render(new CaseQuery(AssignedTo: [assignedTo]));
+
+		// Assert
+		render.Should().Throw<InvalidOperationException>();
 	}
 
 	[Fact]
@@ -189,11 +227,12 @@ public class CasePersistenceBuildFilterTests
 		var doc = Render(new CaseQuery(
 			CaseTypes: s_typeIdsReAccreditation,
 			StateIds: s_stateIdsSubmitted,
-			AssigneeId: "user-1"));
+			AssignedTo: [CaseAssignedTo.Self],
+			CallerUserId: "user-1"));
 
 		using var scope = new AssertionScope();
 		doc["caseType"]["$in"].AsBsonArray[0].AsString.Should().Be("re-accreditation");
 		doc["stateId"]["$in"].AsBsonArray[0].AsString.Should().Be("submitted");
-		doc["assignedToId"].AsString.Should().Be("user-1");
+		doc["$or"][0]["assignedToId"].AsString.Should().Be("user-1");
 	}
 }
