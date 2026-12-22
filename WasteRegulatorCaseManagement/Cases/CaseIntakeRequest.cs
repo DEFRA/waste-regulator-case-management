@@ -31,7 +31,7 @@ internal sealed record CaseIntakeRequest(
 	[property: Description("Fields the caseworker dashboard shows for the case, by name.")]
 	IReadOnlyDictionary<string, CaseDisplayField>? DisplayData = null,
 
-	[property: Description("Bulk load only: the state of the case type to start the case in, instead of its initial state.")]
+	[property: Description("Bulk load only: the state of the case type to start the case in, instead of its initial state. Any of its main or reopen states, such as `REOPENED`, `CANCELLED_AFTER_REOPEN` or `CLOSED_NO_CHANGE`.")]
 	string? InitialState = null,
 
 	[property: Description("Bulk load only: the original submission time, kept as `submittedAt`. A time without an offset is taken as UTC.")]

@@ -106,7 +106,8 @@ public static class CaseEndpoints
 					+ "current state allows it. A transition that requires decision fields, such as CSoC "
 					+ "`cancel` and its `reason`, needs them in `decision`. When the new state concludes the case, "
 					+ "the case moves to its new state immediately and a completion event is written to the outbox for "
-					+ "async delivery to the source system. If the action is invalid, the case keeps its state and the response "
+					+ "async delivery to the source system, unless the state does not publish one, such as CSoC "
+					+ "`CLOSED_NO_CHANGE`. If the action is invalid, the case keeps its state and the response "
 					+ "is 502. A concluded case returns 409. Only the caseworker the case is assigned to can apply "
 					+ "an action: anyone else gets 409 with the title `Not assigned to caller`."
 			)

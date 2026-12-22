@@ -78,7 +78,13 @@ docs:
 
     Only the case's assignee can cancel it, so `Bulk assign cases` runs just before `Cancel case` and assigns the case to `userId` again after `Unassign case`.
 
-    `Submit closed case (bulk load)` shows how the bulk load creates a case that was already decided: it starts in `ACCEPTED` with its original submission time and who closed it and when. It does not change `caseId`.
+    `Submit closed case (bulk load)` shows how the bulk load creates a case that was already decided: it starts in `ACCEPTED` with its original submission time and who closed it and when. It saves its id as `caseId`, so the reopen requests after it work on an accepted case.
+
+    `Reopen case` reopens that case: it moves to `REOPENED` and is assigned to `userId`. `Close case with no change` then closes it in `CLOSED_NO_CHANGE`, which sends nothing to the source system; a case closed this way can be reopened again. To cancel a reopened case instead, run `Cancel case` after `Reopen case`: it moves to `CANCELLED_AFTER_REOPEN`.
+
+    `Submit cancelled after reopen case (bulk load)` shows the bulk load creating a case already in a reopen state, `CANCELLED_AFTER_REOPEN`, as for a declaration that was accepted and then cancelled. It does not change `caseId`.
+
+    `List reopened cases` lists the cases in any of the three reopen states.
   type: text/markdown
 bundled: false
 extensions:

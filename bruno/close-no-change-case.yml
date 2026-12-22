@@ -1,0 +1,18 @@
+info:
+  name: Close case with no change
+  type: http
+  seq: 15
+http:
+  method: POST
+  url: "{{baseUrl}}/cases/{{caseId}}/actions/close-no-change"
+  auth: inherit
+  body:
+    type: json
+    data: |-
+      {
+        "decision": { "reason": "Evidence checked again; no change needed." },
+        "actorName": "{{userName}}",
+        "actorEmail": "{{userEmail}}"
+      }
+settings:
+  encodeUrl: true

@@ -78,7 +78,8 @@ case with `POST /cases`, pick "Case Intake Processor", which sends only
 > attached by the picker. The actual XHR over the wire does — check the
 > server response, not the cURL snippet, to confirm authentication.
 
-Concluding a CSoC case publishes a completion message asynchronously; no
+Concluding a CSoC case publishes a completion message asynchronously, except
+closing it with no change (`CLOSED_NO_CHANGE`), which sends nothing; no
 outbound HTTP to a source system is required for accept or cancel.
 
 ## Running with Docker Compose
@@ -121,6 +122,7 @@ You will need to add the relevant secrets to be able to use it against cdp-dev.
 | GET    | `/cases`                         | Caseworker                | List cases in the caller's nation      |
 | GET    | `/cases/{id}`                    | Caseworker                | Get a case                             |
 | POST   | `/cases/{id}/actions/{actionId}` | Caseworker                | Apply an action, such as `accept`      |
+| POST   | `/cases/{id}/reopen`             | Caseworker                | Reopen a closed case                   |
 | POST   | `/cases/{id}/assign`             | Caseworker                | Assign a case to a caseworker          |
 | POST   | `/cases/assign`                  | Caseworker                | Assign multiple cases to a caseworker  |
 | POST   | `/cases/{id}/unassign`           | Caseworker                | Unassign a case                        |
