@@ -5,6 +5,7 @@ using WasteRegulatorCaseManagement.Cases;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 using NSubstitute;
 using NUlid;
 using AwesomeAssertions.Execution;
@@ -381,6 +382,122 @@ public class CaseServiceTests : IAsyncDisposable
 			ClosedByName = TestCaseworkerClaims.UserName,
 		});
 	}
+
+	[Fact]
+	public async Task ApplyAction_into_a_closed_state_that_publishes_no_completion_event_closes_the_case_without_completion_content()
+	{
+		var type = TestCaseType.Reopenable(caseType: CaseType);
+		var caseRecord = await SeedReopenedAsync(type);
+
+		var result = await BuildService(type)
+			.ApplyActionAsync(
+				caseRecord.Id,
+				"close-no-change",
+				new Dictionary<string, string> { ["reason"] = "Evidence checked again" },
+				actorName: TestCaseworkerClaims.UserName,
+				actorEmail: TestCaseworkerClaims.UserEmail,
+				User(),
+				TestContext.Current.CancellationToken);
+
+		using var scope = new AssertionScope();
+		result.IsSuccess.Should().BeTrue();
+		var fetched = await GetAsync(caseRecord.Id);
+		fetched.Should().BeEquivalentTo(new
+		{
+			StateId = "closed-no-change",
+			IsTerminal = true,
+			AssignedToId = (string?)null,
+			AssignedToName = (string?)null,
+			AssignedAt = (DateTime?)null,
+			AssignedBy = (string?)null,
+			ClosedById = TestCaseworkerClaims.UserId,
+			ClosedByName = TestCaseworkerClaims.UserName,
+			ClosedAt = (DateTime?)TickedNow,
+			Version = 1,
+		});
+		fetched.Timeline.Should().ContainSingle()
+			.Which.Should().BeEquivalentTo(new
+			{
+				Action = "state-changed",
+				StateId = "closed-no-change",
+				Details = new Dictionary<string, string?>
+				{
+					["actionId"] = "close-no-change",
+					["actionDisplayName"] = "Close with no change",
+					["fromStateId"] = "reopened",
+					["toStateId"] = "closed-no-change",
+					["previousAssigneeId"] = TestCaseworkerClaims.UserId,
+					["previousAssigneeName"] = TestCaseworkerClaims.UserName,
+					["decision.reason"] = "Evidence checked again",
+				},
+			});
+		(await AuditEventsForAsync(caseRecord.Id)).Should().ContainSingle()
+			.Which.Should().BeEquivalentTo(new { EventType = "state-changed", CompletionEnvelope = (CaseCompletionEnvelope?)null });
+	}
+
+	[Fact]
+	public async Task ApplyAction_into_a_closed_reopen_state_that_publishes_writes_its_completion_content()
+	{
+		var type = TestCaseType.Reopenable(caseType: CaseType);
+		var caseRecord = await SeedReopenedAsync(type);
+
+		var result = await BuildService(type)
+			.ApplyActionAsync(
+				caseRecord.Id,
+				"cancel",
+				new Dictionary<string, string> { ["reason"] = "Evidence found to be invalid" },
+				actorName: TestCaseworkerClaims.UserName,
+				actorEmail: TestCaseworkerClaims.UserEmail,
+				User(),
+				TestContext.Current.CancellationToken);
+
+		using var scope = new AssertionScope();
+		result.IsSuccess.Should().BeTrue();
+		(await GetAsync(caseRecord.Id)).Should().BeEquivalentTo(new
+		{
+			StateId = "cancelled-after-reopen",
+			IsTerminal = true,
+			AssignedToId = (string?)null,
+			ClosedById = TestCaseworkerClaims.UserId,
+		});
+		var envelope = TestAsserts.NotNull((await AuditEventsForAsync(caseRecord.Id)).Should().ContainSingle().Subject.CompletionEnvelope);
+		envelope.Should().BeEquivalentTo(new
+		{
+			CaseId = caseRecord.Id,
+			CaseType,
+			StateId = "cancelled-after-reopen",
+			EventType = CaseTestCompletionEvent.DefaultEventType,
+		});
+		envelope.Payload.Should().Equal(BsonDocument.Parse(
+			$$"""
+			{
+			  "status": "Cancelled",
+			  "reason": "Evidence found to be invalid",
+			  "user": { "id": "{{TestCaseworkerClaims.UserId}}", "email": "{{TestCaseworkerClaims.UserEmail}}", "name": "{{TestCaseworkerClaims.UserName}}" }
+			}
+			"""));
+	}
+
+	private async Task<Case> SeedReopenedAsync(CaseModuleConfig type)
+	{
+		var snapshot = CaseTemplateSnapshot.Capture(type);
+		return await SeedAsync(stateId: "reopened", configure: c =>
+		{
+			AssignToCaller(c);
+			c.AssignedToName = TestCaseworkerClaims.UserName;
+			c.AssignedAt = InitialNow;
+			c.AssignedBy = TestCaseworkerClaims.UserId;
+			c.TemplateSnapshot = snapshot;
+			c.TemplateVersion = snapshot.TemplateVersion;
+		});
+	}
+
+	private async Task<List<AuditEvent>> AuditEventsForAsync(string caseId) =>
+		await _clientFactory
+			.GetCollection<AuditEvent>(AuditEventService.AuditEventCollectionName)
+			.Find(e => e.EntityId == $"case_{caseId}")
+			.SortBy(e => e.Sequence)
+			.ToListAsync(TestContext.Current.CancellationToken);
 
 	[Fact]
 	public async Task ApplyAction_that_does_not_complete_the_case_keeps_its_assignee()

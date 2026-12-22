@@ -45,7 +45,8 @@ internal static class TestCaseType
 
 	/// <summary>
 	/// A reopen workflow shaped like CSoC's: accepted and closed-no-change
-	/// cases can be reopened, then cancelled or closed with no change.
+	/// cases can be reopened, then cancelled or closed with no change, which
+	/// publishes no completion event.
 	/// </summary>
 	public static CaseReopenWorkflow ReopenWorkflow(
 		IReadOnlyCollection<string>? fromStateIds = null,
@@ -59,7 +60,7 @@ internal static class TestCaseType
 			[
 				new CaseState("reopened", "Reopened"),
 				new CaseState("cancelled-after-reopen", "Cancelled", IsTerminal: true),
-				new CaseState("closed-no-change", "Closed with no change", IsTerminal: true),
+				new CaseState("closed-no-change", "Closed with no change", IsTerminal: true, PublishesCompletionEvent: false),
 			],
 			transitions ??
 			[

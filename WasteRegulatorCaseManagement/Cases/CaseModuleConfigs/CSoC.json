@@ -1,7 +1,7 @@
 {
   "caseType": "CSoC",
   "displayName": "CSoC",
-  "templateVersion": "v1",
+  "templateVersion": "v2",
   "initialStateId": "SUBMITTED",
   "states": [
     { "id": "SUBMITTED", "displayName": "Submitted" },
@@ -11,5 +11,18 @@
   "transitions": [
     { "actionId": "accept", "displayName": "Accept", "fromStateId": "SUBMITTED", "toStateId": "ACCEPTED" },
     { "actionId": "cancel", "displayName": "Cancel", "fromStateId": "SUBMITTED", "toStateId": "CANCELLED", "requiredDecisionFields": ["reason"] }
-  ]
+  ],
+  "reopen": {
+    "fromStateIds": ["ACCEPTED", "CLOSED_NO_CHANGE"],
+    "reopenedStateId": "REOPENED",
+    "states": [
+      { "id": "REOPENED", "displayName": "Reopened" },
+      { "id": "CANCELLED_AFTER_REOPEN", "displayName": "Cancelled", "isTerminal": true },
+      { "id": "CLOSED_NO_CHANGE", "displayName": "Closed with no change", "isTerminal": true, "publishesCompletionEvent": false }
+    ],
+    "transitions": [
+      { "actionId": "cancel", "displayName": "Cancel", "fromStateId": "REOPENED", "toStateId": "CANCELLED_AFTER_REOPEN", "requiredDecisionFields": ["reason"] },
+      { "actionId": "close-no-change", "displayName": "Close with no change", "fromStateId": "REOPENED", "toStateId": "CLOSED_NO_CHANGE", "requiredDecisionFields": ["reason"] }
+    ]
+  }
 }

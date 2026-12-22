@@ -339,8 +339,10 @@ public sealed class CaseService : ICaseService
 		var now = _timeProvider.GetUtcNow().UtcDateTime;
 		ApplyTransition(caseRecord, template, transition, decision, actorName, user, now);
 
+		// A closed state can opt out of the completion event; the case still
+		// closes as usual.
 		CaseCompletionEnvelopeContent? completionContent = null;
-		if (caseRecord.IsTerminal)
+		if (TerminalStates.Find(template, caseRecord.StateId) is { PublishesCompletionEvent: true })
 		{
 			try
 			{

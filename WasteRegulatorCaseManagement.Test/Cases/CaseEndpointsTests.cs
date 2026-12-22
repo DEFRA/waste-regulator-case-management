@@ -1373,6 +1373,256 @@ public class CaseEndpointsTests
 			.StateId.Should().Be("SUBMITTED");
 	}
 
+	[Fact]
+	public async Task Post_freezes_the_CSoC_reopen_workflow_into_the_case_snapshot()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var csoc = CaseModuleConfigLoader.EmbeddedConfigs().Single(config => config.CaseType == "CSoC");
+
+		var caseId = await SubmitCSoCCaseAsync(client, Ulid.NewUlid().ToString(), cancellationToken);
+
+		var persisted = TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(caseId, cancellationToken));
+		using var scope = new AssertionScope();
+		persisted.TemplateVersion.Should().Be("v2");
+		TestAsserts.NotNull(persisted.TemplateSnapshot).Should().BeEquivalentTo(
+			new { TemplateVersion = "v2", csoc.Reopen },
+			options => options.WithStrictOrdering());
+		TestAsserts.NotNull(persisted.TemplateSnapshot!.Reopen).ReopenedStateId.Should().Be("REOPENED");
+	}
+
+	[Fact]
+	public async Task A_reopened_CSoC_case_offers_only_cancel_and_close_no_change_and_refuses_accept()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var caseId = await SubmitReopenedCSoCCaseAsync(factory, client, cancellationToken);
+
+		var detail = TestAsserts.NotNull(await client.GetFromJsonAsync<CaseResponse>($"/cases/{caseId}", cancellationToken));
+		var accept = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/actions/accept",
+			new { actorName = "Casey Worker", actorEmail = "caseworker@regulator.example" },
+			cancellationToken
+		);
+		var acceptProblem = await accept.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken);
+
+		using var scope = new AssertionScope();
+		detail.AvailableActions.Should().BeEquivalentTo(
+			[
+				new { ActionId = "cancel", DisplayName = "Cancel" },
+				new { ActionId = "close-no-change", DisplayName = "Close with no change" },
+			],
+			options => options.WithStrictOrdering());
+		accept.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+		TestAsserts.NotNull(acceptProblem).Detail.Should().Be(
+			$"Action 'accept' moves cases from 'SUBMITTED', but {caseId} is in 'REOPENED'.");
+		TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(caseId, cancellationToken))
+			.Should().BeEquivalentTo(new { StateId = "REOPENED", IsTerminal = false, AssignedToId = TestCaseworkerClaims.UserId });
+	}
+
+	[Theory]
+	[InlineData("cancel", null)]
+	[InlineData("cancel", "  ")]
+	[InlineData("close-no-change", null)]
+	[InlineData("close-no-change", "  ")]
+	public async Task A_reopened_CSoC_case_action_without_a_reason_returns_400_and_leaves_the_case_reopened(string actionId, string? reason)
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var caseId = await SubmitReopenedCSoCCaseAsync(factory, client, cancellationToken);
+
+		var response = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/actions/{actionId}",
+			reason is null
+				? new { actorName = "Casey Worker", actorEmail = "caseworker@regulator.example" }
+				: (object)new { decision = new { reason }, actorName = "Casey Worker", actorEmail = "caseworker@regulator.example" },
+			cancellationToken
+		);
+
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+		TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken))
+			.Detail.Should().Be($"Action '{actionId}' requires decision field 'reason'.");
+		TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(caseId, cancellationToken))
+			.Should().BeEquivalentTo(new { StateId = "REOPENED", IsTerminal = false, Version = 0 });
+	}
+
+	[Theory]
+	[InlineData("cancel", null)]
+	[InlineData("cancel", "someone-else")]
+	[InlineData("close-no-change", null)]
+	[InlineData("close-no-change", "someone-else")]
+	public async Task A_reopened_CSoC_case_action_by_anyone_but_the_assignee_returns_409_and_leaves_the_case_reopened(string actionId, string? assigneeId)
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var caseId = await SubmitReopenedCSoCCaseAsync(factory, client, cancellationToken, assigneeId);
+
+		var response = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/actions/{actionId}",
+			new { decision = new { reason = "Evidence checked again" }, actorName = "Casey Worker", actorEmail = "caseworker@regulator.example" },
+			cancellationToken
+		);
+
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+		TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken))
+			.Title.Should().Be("Not assigned to caller");
+		TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(caseId, cancellationToken))
+			.Should().BeEquivalentTo(new { StateId = "REOPENED", IsTerminal = false, Version = 0 });
+	}
+
+	[Fact]
+	public async Task Cancel_on_a_reopened_CSoC_case_closes_it_and_writes_a_cancelled_completion_envelope()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var caseId = await SubmitReopenedCSoCCaseAsync(factory, client, cancellationToken);
+
+		var response = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/actions/cancel",
+			new { decision = new { reason = "Producer's evidence found to be invalid on audit" }, actorName = "Casey Worker", actorEmail = "caseworker@regulator.example" },
+			cancellationToken
+		);
+
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.OK);
+		var body = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<CaseResponse>(cancellationToken));
+		body.Should().BeEquivalentTo(new
+		{
+			StateId = "CANCELLED_AFTER_REOPEN",
+			IsTerminal = true,
+			AvailableActions = Array.Empty<object>(),
+			AssignedToId = (string?)null,
+			AssignedToName = (string?)null,
+			ClosedById = TestCaseworkerClaims.UserId,
+			ClosedByName = "Casey Worker",
+		});
+		body.ClosedAt.Should().NotBeNull();
+		var envelope = TestAsserts.NotNull(
+			(await factory.AuditEventsForAsync(caseId, cancellationToken)).Should().ContainSingle(e => e.CompletionEnvelope != null)
+				.Subject.CompletionEnvelope);
+		envelope.Should().BeEquivalentTo(new
+		{
+			CaseId = caseId,
+			CaseType = "CSoC",
+			StateId = "CANCELLED_AFTER_REOPEN",
+		});
+		envelope.Payload["status"].AsString.Should().Be("Cancelled");
+		envelope.Payload["reason"].AsString.Should().Be("Producer's evidence found to be invalid on audit");
+	}
+
+	[Fact]
+	public async Task Close_no_change_on_a_reopened_CSoC_case_closes_it_and_writes_no_completion_envelope()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var caseId = await SubmitReopenedCSoCCaseAsync(factory, client, cancellationToken);
+
+		var response = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/actions/close-no-change",
+			new { decision = new { reason = "Evidence checked again" }, actorName = "Casey Worker", actorEmail = "caseworker@regulator.example" },
+			cancellationToken
+		);
+
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.OK);
+		var body = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<CaseResponse>(cancellationToken));
+		body.Should().BeEquivalentTo(new
+		{
+			StateId = "CLOSED_NO_CHANGE",
+			IsTerminal = true,
+			AvailableActions = Array.Empty<object>(),
+			AssignedToId = (string?)null,
+			AssignedToName = (string?)null,
+			ClosedById = TestCaseworkerClaims.UserId,
+			ClosedByName = "Casey Worker",
+		});
+		body.ClosedAt.Should().NotBeNull();
+		(await factory.AuditEventsForAsync(caseId, cancellationToken)).Should().BeEquivalentTo(
+			[
+				new { EventType = "case-created", CompletionEnvelope = (CaseCompletionEnvelope?)null },
+				new { EventType = "state-changed", CompletionEnvelope = (CaseCompletionEnvelope?)null },
+			],
+			options => options.WithStrictOrdering());
+	}
+
+	[Fact]
+	public async Task A_reopened_CSoC_case_can_be_assigned_reassigned_and_unassigned()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var caseId = await SubmitReopenedCSoCCaseAsync(factory, client, cancellationToken, assigneeId: null);
+
+		var assign = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/assign",
+			new { assigneeId = TestCaseworkerClaims.UserId, assigneeName = "Casey Worker", actorName = "Casey Worker" },
+			cancellationToken
+		);
+		var assigned = TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(caseId, cancellationToken));
+		var reassign = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/assign",
+			new { assigneeId = "alice-1", assigneeName = "Alice Example", actorName = "Casey Worker" },
+			cancellationToken
+		);
+		var reassigned = TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(caseId, cancellationToken));
+		var unassign = await client.PostAsJsonAsync(
+			$"/cases/{caseId}/unassign",
+			new { actorName = "Casey Worker" },
+			cancellationToken
+		);
+		var unassigned = TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(caseId, cancellationToken));
+
+		using var scope = new AssertionScope();
+		new[] { assign.StatusCode, reassign.StatusCode, unassign.StatusCode }.Should().AllBeEquivalentTo(HttpStatusCode.OK);
+		assigned.Should().BeEquivalentTo(new { StateId = "REOPENED", AssignedToId = TestCaseworkerClaims.UserId, AssignedToName = "Casey Worker" });
+		reassigned.Should().BeEquivalentTo(new { StateId = "REOPENED", AssignedToId = "alice-1", AssignedToName = "Alice Example" });
+		unassigned.Should().BeEquivalentTo(new
+		{
+			StateId = "REOPENED",
+			IsTerminal = false,
+			AssignedToId = (string?)null,
+			AssignedToName = (string?)null,
+		});
+		unassigned.Timeline.Select(e => e.Action).Should().Equal("case-created", "assigned", "assigned", "unassigned");
+	}
+
+	// Loaded into REOPENED by intake, then assigned in the store.
+	private static async Task<string> SubmitReopenedCSoCCaseAsync(
+		TestApplicationFactory factory,
+		HttpClient client,
+		CancellationToken cancellationToken,
+		string? assigneeId = TestCaseworkerClaims.UserId)
+	{
+		var response = await client.PostAsJsonAsync(
+			"/cases",
+			new
+			{
+				caseType = "CSoC",
+				sourceSystemId = Ulid.NewUlid().ToString(),
+				completionEvent = CaseTestCompletionEvent.WireBody,
+				nation = "ENGLAND",
+				orgId = "org-00456",
+				initialState = "REOPENED",
+			},
+			cancellationToken
+		);
+		var body = await response.Content.ReadFromJsonAsync<CaseResponse>(cancellationToken)
+			?? throw new InvalidOperationException($"Intake returned {response.StatusCode}.");
+		if (assigneeId is not null)
+		{
+			await factory.AssignInStoreAsync(body.Id, assigneeId, cancellationToken);
+		}
+		return body.Id;
+	}
+
 	private static async Task<string> SubmitCSoCCaseAsync(
 		HttpClient client,
 		string sourceSystemId,
@@ -2937,6 +3187,14 @@ public class CaseEndpointsTests
 				.FirstOrDefaultAsync(cancellationToken);
 			return TestAsserts.NotNull(doc.CompletionEnvelope);
 		}
+
+		public async Task<List<AuditEvent>> AuditEventsForAsync(string caseId, CancellationToken cancellationToken) =>
+			await Services
+				.GetRequiredService<IMongoDbClientFactory>()
+				.GetCollection<AuditEvent>(AuditEventService.AuditEventCollectionName)
+				.Find(e => e.EntityId == $"case_{caseId}")
+				.SortBy(e => e.Sequence)
+				.ToListAsync(cancellationToken);
 
 		protected override void ConfigureWebHost(IWebHostBuilder builder)
 		{

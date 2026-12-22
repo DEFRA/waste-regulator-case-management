@@ -11,5 +11,15 @@ namespace WasteRegulatorCaseManagement.Cases;
 /// that carried since-removed fields must still deserialise rather than
 /// throwing a <see cref="System.FormatException"/> for the whole worklist.
 /// </summary>
+/// <param name="PublishesCompletionEvent">
+/// Whether closing a case into this terminal state publishes its completion
+/// event. Defaults to <see langword="true"/>, also when a stored config or
+/// snapshot predates the field.
+/// </param>
 [BsonIgnoreExtraElements]
-public sealed record CaseState(string Id, string DisplayName, bool IsTerminal = false);
+public sealed record CaseState(
+	string Id,
+	string DisplayName,
+	bool IsTerminal = false,
+	[property: BsonDefaultValue(true)] bool PublishesCompletionEvent = true
+);
