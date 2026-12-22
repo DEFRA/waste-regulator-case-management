@@ -398,6 +398,7 @@ public sealed class CasePersistence
 		var document = caseRecord.ToBsonDocument();
 		document.Remove(CaseSort.OrganisationNameKeyPath);
 		document.Remove(CaseSort.AssigneeNameKeyPath);
+		document.Remove(CaseSort.ClosedByNameKeyPath);
 		return document;
 	}
 

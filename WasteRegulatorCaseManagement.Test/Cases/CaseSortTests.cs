@@ -206,24 +206,17 @@ public class CaseSortTests
 			new BsonElement("_id", 1));
 	}
 
-	[Theory]
-	[InlineData("name", CaseSort.OrganisationNameKeyPath, CaseSort.OrganisationNamePath)]
-	[InlineData("assignee", CaseSort.AssigneeNameKeyPath, CaseSort.AssigneeNamePath)]
-	public void BuildStages_text_sort_flags_missing_values_and_prefers_the_stored_key(string token, string keyPath, string path)
+	private static BsonDocument TextKeyFields(string keyPath, string path, string keyField, string missingField)
 	{
-		var stages = CaseSort.BuildStages(token, descendingOverride: null, s_rank);
-
-		var (addFields, sort) = stages!.Value;
 		var key = new BsonDocument("$ifNull", new BsonArray
 		{
 			"$" + keyPath,
 			new BsonDocument("$toLower", "$" + path)
 		});
-		using var scope = new AssertionScope();
-		addFields.Should().Equal(new BsonDocument
+		return new BsonDocument
 		{
 			{
-				CaseSort.MissingField,
+				missingField,
 				new BsonDocument("$cond", new BsonArray
 				{
 					new BsonDocument("$eq", new BsonArray { key, "" }),
@@ -231,14 +224,51 @@ public class CaseSortTests
 					0
 				})
 			},
-			{ CaseSort.TextKeyField, key }
-		});
+			{ keyField, key }
+		};
+	}
+
+	[Fact]
+	public void BuildStages_name_flags_missing_values_and_prefers_the_stored_key()
+	{
+		var stages = CaseSort.BuildStages("name", descendingOverride: null, s_rank);
+
+		var (addFields, sort) = stages!.Value;
+		using var scope = new AssertionScope();
+		addFields.Should().Equal(TextKeyFields(
+			CaseSort.OrganisationNameKeyPath, CaseSort.OrganisationNamePath, CaseSort.TextKeyField, CaseSort.MissingField));
 		// Missing values sort last whatever the direction, then A to Z, then
 		// the oldest-submitted tiebreak.
 		sort.Should().Equal(new BsonDocument
 		{
 			{ CaseSort.MissingField, 1 },
 			{ CaseSort.TextKeyField, 1 },
+			{ "submittedAt", 1 },
+			{ "_id", 1 }
+		});
+	}
+
+	[Theory]
+	[InlineData(null, 1)]
+	[InlineData(false, 1)]
+	[InlineData(true, -1)]
+	public void BuildStages_assignee_breaks_ties_by_closed_by_name_in_the_same_direction(
+		bool? descendingOverride, int expectedDirection)
+	{
+		var stages = CaseSort.BuildStages("assignee", descendingOverride, s_rank);
+
+		var (addFields, sort) = stages!.Value;
+		using var scope = new AssertionScope();
+		addFields.Should().Equal(
+			TextKeyFields(CaseSort.AssigneeNameKeyPath, CaseSort.AssigneeNamePath, CaseSort.TextKeyField, CaseSort.MissingField)
+				.AddRange(TextKeyFields(
+					CaseSort.ClosedByNameKeyPath, CaseSort.ClosedByNamePath, CaseSort.TieKeyField, CaseSort.TieMissingField)));
+		sort.Should().Equal(new BsonDocument
+		{
+			{ CaseSort.MissingField, 1 },
+			{ CaseSort.TextKeyField, expectedDirection },
+			{ CaseSort.TieMissingField, 1 },
+			{ CaseSort.TieKeyField, expectedDirection },
 			{ "submittedAt", 1 },
 			{ "_id", 1 }
 		});

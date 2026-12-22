@@ -50,18 +50,19 @@ public sealed class CaseSortKeyMongoIntegrationTests : IAsyncDisposable
 
 	private IMongoCollection<BsonDocument> RawCases => _clientFactory.GetCollection<BsonDocument>("cases");
 
-	private static Case NewCase(string? name) =>
+	private static Case NewCase(string? name, string? closedByName = null) =>
 		new()
 		{
 			SourceSystemId = Guid.NewGuid().ToString(),
 			CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
 			Nation = "ENGLAND",
-			OrgId = name ?? "none",
+			OrgId = name ?? closedByName ?? "none",
 			CaseType = "test",
 			StateId = "submitted",
 			SubmittedAt = s_now,
 			LastModifiedAt = s_now,
 			AssignedToName = name,
+			ClosedByName = closedByName,
 			DisplayData = name is null ? [] : new() { ["organisationName"] = new CaseDisplayField(name, "string") },
 			TemplateSnapshot = CaseTemplateSnapshot.Capture(TestCaseType.Create("test", "Test type")),
 			TemplateVersion = "v1",
@@ -84,6 +85,7 @@ public sealed class CaseSortKeyMongoIntegrationTests : IAsyncDisposable
 		var document = caseRecord.ToBsonDocument();
 		document.Remove("organisationNameSortKey");
 		document.Remove("assignedToNameSortKey");
+		document.Remove("closedByNameSortKey");
 		return document;
 	}
 
@@ -95,12 +97,12 @@ public sealed class CaseSortKeyMongoIntegrationTests : IAsyncDisposable
 		}
 	}
 
-	private async Task<(BsonValue Organisation, BsonValue Assignee)> StoredKeysAsync(Case caseRecord)
+	private async Task<(BsonValue Organisation, BsonValue Assignee, BsonValue ClosedBy)> StoredKeysAsync(Case caseRecord)
 	{
 		var document = await RawCases
 			.Find(new BsonDocument("_id", caseRecord.Id))
 			.SingleAsync(TestContext.Current.CancellationToken);
-		return (document["organisationNameSortKey"], document["assignedToNameSortKey"]);
+		return (document["organisationNameSortKey"], document["assignedToNameSortKey"], document["closedByNameSortKey"]);
 	}
 
 	[Theory]
@@ -122,6 +124,43 @@ public sealed class CaseSortKeyMongoIntegrationTests : IAsyncDisposable
 		descending.Items.Select(c => c.OrgId).Should().Equal(s_alphabetical.Reverse());
 	}
 
+	[Theory]
+	[InlineData(false, new[] { "Mia", "Adam", "Élodie", "Zoe", "none" })]
+	[InlineData(true, new[] { "Mia", "Zoe", "Élodie", "Adam", "none" })]
+	public async Task Sort_by_assignee_breaks_ties_by_who_closed_the_case_in_the_same_direction(
+		bool descending, string[] expectedOrgIds)
+	{
+		var ct = TestContext.Current.CancellationToken;
+		// The open case comes first in the seed so that only the missing
+		// closed-by name can put it last.
+		await _persistence.CreateAsync(NewCase(null), ct);
+		foreach (var closedByName in new[] { "Zoe", "Élodie", "Adam" })
+		{
+			await _persistence.CreateAsync(NewCase(null, closedByName), ct);
+		}
+		await _persistence.CreateAsync(NewCase("Mia"), ct);
+
+		var page = await _persistence.QueryAsync(new CaseQuery(Sort: "assignee", SortDescending: descending), ct);
+
+		page.Items.Select(c => c.OrgId).Should().Equal(expectedOrgIds);
+	}
+
+	[Fact]
+	public async Task Backfill_adds_the_closed_by_key_to_a_case_that_has_the_other_keys()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var caseRecord = NewCase("Adam", closedByName: "Élodie");
+		var document = caseRecord.ToBsonDocument();
+		document.Remove("closedByNameSortKey");
+		await RawCases.InsertOneAsync(document, cancellationToken: ct);
+
+		var updated = await _backfill.RunAsync(ct);
+
+		using var scope = new AssertionScope();
+		updated.Should().Be(1);
+		(await StoredKeysAsync(caseRecord)).ClosedBy.Should().Be((BsonValue)"elodie");
+	}
+
 	[Fact]
 	public async Task Replace_updates_the_stored_key_and_audit_events_leave_the_keys_out()
 	{
@@ -130,10 +169,11 @@ public sealed class CaseSortKeyMongoIntegrationTests : IAsyncDisposable
 		await _persistence.CreateAsync(caseRecord, ct);
 
 		caseRecord.AssignedToName = "Élodie";
+		caseRecord.ClosedByName = "Łukasz";
 		await _persistence.ReplaceAsync(caseRecord, cancellationToken: ct);
 
 		using var scope = new AssertionScope();
-		(await StoredKeysAsync(caseRecord)).Should().Be(((BsonValue)"zoe", (BsonValue)"elodie"));
+		(await StoredKeysAsync(caseRecord)).Should().Be(((BsonValue)"zoe", (BsonValue)"elodie", (BsonValue)"lukasz"));
 		var events = await _clientFactory
 			.GetCollection<AuditEvent>("auditEvents")
 			.Find(FilterDefinition<AuditEvent>.Empty)
@@ -164,7 +204,7 @@ public sealed class CaseSortKeyMongoIntegrationTests : IAsyncDisposable
 	public async Task Backfill_stores_the_missing_keys_once_and_changes_nothing_else()
 	{
 		var ct = TestContext.Current.CancellationToken;
-		var named = NewCase("Élodie");
+		var named = NewCase("Élodie", closedByName: "Łukasz");
 		var nameless = NewCase(null);
 		await InsertWithoutKeysAsync(named, nameless);
 		await _persistence.CreateAsync(NewCase("Adam"), ct);
@@ -175,8 +215,8 @@ public sealed class CaseSortKeyMongoIntegrationTests : IAsyncDisposable
 		using var scope = new AssertionScope();
 		first.Should().Be(2);
 		second.Should().Be(0);
-		(await StoredKeysAsync(named)).Should().Be(((BsonValue)"elodie", (BsonValue)"elodie"));
-		(await StoredKeysAsync(nameless)).Should().Be(((BsonValue)BsonNull.Value, (BsonValue)BsonNull.Value));
+		(await StoredKeysAsync(named)).Should().Be(((BsonValue)"elodie", (BsonValue)"elodie", (BsonValue)"lukasz"));
+		(await StoredKeysAsync(nameless)).Should().Be(((BsonValue)BsonNull.Value, (BsonValue)BsonNull.Value, (BsonValue)BsonNull.Value));
 		(await _persistence.GetByIdAsync(named.Id, ct)).Should().BeEquivalentTo(named);
 	}
 

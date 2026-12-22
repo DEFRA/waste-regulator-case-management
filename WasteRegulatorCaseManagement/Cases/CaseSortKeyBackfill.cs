@@ -40,7 +40,8 @@ internal sealed class CaseSortKeyBackfill(
 		var filter = Builders<Case>.Filter;
 		var missingKeys = filter.Or(
 			filter.Exists(CaseSort.OrganisationNameKeyPath, false),
-			filter.Exists(CaseSort.AssigneeNameKeyPath, false)
+			filter.Exists(CaseSort.AssigneeNameKeyPath, false),
+			filter.Exists(CaseSort.ClosedByNameKeyPath, false)
 		);
 
 		using var cursor = await cases
@@ -60,6 +61,7 @@ internal sealed class CaseSortKeyBackfill(
 					Builders<Case>.Update
 						.Set(CaseSort.OrganisationNameKeyPath, c.OrganisationNameSortKey)
 						.Set(CaseSort.AssigneeNameKeyPath, c.AssignedToNameSortKey)
+						.Set(CaseSort.ClosedByNameKeyPath, c.ClosedByNameSortKey)
 				))
 				.ToList();
 			if (updates.Count == 0) continue;

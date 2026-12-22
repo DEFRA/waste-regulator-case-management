@@ -91,6 +91,13 @@ public sealed class Case
 	/// <summary>Name of the user whose action closed the case; <c>null</c> until it is closed.</summary>
 	public string? ClosedByName { get; set; }
 
+	/// <summary>
+	/// <see cref="ClosedByName"/> as the case list sorts it. Worked out on
+	/// every write, never read back.
+	/// </summary>
+	[BsonElement(CaseSort.ClosedByNameKeyPath)]
+	public string? ClosedByNameSortKey => CaseSortKey.From(ClosedByName);
+
 	/// <summary>UTC timestamp the case was closed; <c>null</c> until it is closed.</summary>
 	public DateTime? ClosedAt { get; set; }
 

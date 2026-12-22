@@ -24,7 +24,9 @@ namespace WasteRegulatorCaseManagement.Cases;
 /// </para>
 /// <para>
 /// Every other sort breaks ties oldest submitted first, whatever the
-/// direction: <c>?dir=</c> reverses only the main sort.
+/// direction. Closing a case unassigns it, so <b>assignee</b> first breaks ties by the name of who closed
+/// the case, in the same direction as the assignee, with cases that have none
+/// last.
 /// </para>
 /// </summary>
 internal static class CaseSort
@@ -48,20 +50,24 @@ internal static class CaseSort
 	// The stored fields the text sorts read.
 	internal const string OrganisationNamePath = "displayData.organisationName.value";
 	internal const string AssigneeNamePath = "assignedToName";
+	internal const string ClosedByNamePath = "closedByName";
 
 	// The keys stored from those fields (see CaseSortKey).
 	internal const string OrganisationNameKeyPath = "organisationNameSortKey";
 	internal const string AssigneeNameKeyPath = "assignedToNameSortKey";
+	internal const string ClosedByNameKeyPath = "closedByNameSortKey";
 
 	// Computed fields injected by an $addFields stage, removed ($unset)
 	// before the aggregation result is deserialised to Case.
 	internal const string RankField = "_sortRank";
 	internal const string TextKeyField = "_sortKey";
 	internal const string MissingField = "_sortMissing";
+	internal const string TieKeyField = "_sortTieKey";
+	internal const string TieMissingField = "_sortTieMissing";
 
 	/// <summary>Every computed field name this helper can inject; always $unset before deserialising.</summary>
 	internal static readonly IReadOnlyList<string> ComputedFields =
-		[RankField, TextKeyField, MissingField];
+		[RankField, TextKeyField, MissingField, TieKeyField, TieMissingField];
 
 	/// <summary>The trimmed, lower-cased token, or <c>null</c> when blank.</summary>
 	internal static string? Normalise(string? value) =>
@@ -129,7 +135,8 @@ internal static class CaseSort
 	/// <c>?dir=</c> value; when <c>null</c> each column applies its natural
 	/// default direction: ascending for name, status and assignee, newest
 	/// first for date. Ties under every sort but date are broken oldest
-	/// submitted first, whatever the direction.
+	/// submitted first, whatever the direction; assignee breaks them by who
+	/// closed the case before that, in the direction of the sort.
 	/// </summary>
 	internal static (BsonDocument? AddFields, BsonDocument Sort)? BuildStages(
 		string? sortToken,
@@ -142,7 +149,7 @@ internal static class CaseSort
 		{
 			StatusToken => BuildStatusStages(descendingOverride, statusRank),
 			NameToken => BuildTextStages(OrganisationNameKeyPath, OrganisationNamePath, descendingOverride),
-			AssigneeToken => BuildTextStages(AssigneeNameKeyPath, AssigneeNamePath, descendingOverride),
+			AssigneeToken => BuildAssigneeStages(descendingOverride),
 			DateToken => BuildDateStages(descendingOverride),
 			_ => null
 		};
@@ -165,6 +172,33 @@ internal static class CaseSort
 	{
 		// Default = A to Z.
 		var dir = descendingOverride == true ? -1 : 1;
+		var addFields = TextKeyFields(keyPath, path, TextKeyField, MissingField);
+		var sort = new BsonDocument { { MissingField, 1 } }.AddRange(StableSort(TextKeyField, dir));
+		return (addFields, sort);
+	}
+
+	private static (BsonDocument?, BsonDocument) BuildAssigneeStages(bool? descendingOverride)
+	{
+		// Default = A to Z. The closed-by tie-break follows the same direction.
+		var dir = descendingOverride == true ? -1 : 1;
+		var addFields = TextKeyFields(AssigneeNameKeyPath, AssigneeNamePath, TextKeyField, MissingField)
+			.AddRange(TextKeyFields(ClosedByNameKeyPath, ClosedByNamePath, TieKeyField, TieMissingField));
+		var sort = new BsonDocument
+		{
+			{ MissingField, 1 },
+			{ TextKeyField, dir },
+			{ TieMissingField, 1 }
+		}.AddRange(StableSort(TieKeyField, dir));
+		return (addFields, sort);
+	}
+
+	/// <summary>
+	/// The computed fields a sort on a name reads: its key in
+	/// <paramref name="keyField"/>, and 1 in <paramref name="missingField"/>
+	/// when there is no name, otherwise 0.
+	/// </summary>
+	private static BsonDocument TextKeyFields(string keyPath, string path, string keyField, string missingField)
+	{
 		// A case written before the keys were stored has none until the
 		// backfill reaches it, so it sorts on the lower-cased name meanwhile.
 		// $toLower of a missing value is "", so a case with no name ends up
@@ -174,10 +208,10 @@ internal static class CaseSort
 			"$" + keyPath,
 			new BsonDocument("$toLower", "$" + path)
 		});
-		var addFields = new BsonDocument
+		return new BsonDocument
 		{
 			{
-				MissingField,
+				missingField,
 				new BsonDocument("$cond", new BsonArray
 				{
 					new BsonDocument("$eq", new BsonArray { key, "" }),
@@ -185,10 +219,8 @@ internal static class CaseSort
 					0
 				})
 			},
-			{ TextKeyField, key }
+			{ keyField, key }
 		};
-		var sort = new BsonDocument { { MissingField, 1 } }.AddRange(StableSort(TextKeyField, dir));
-		return (addFields, sort);
 	}
 
 	private static (BsonDocument?, BsonDocument) BuildStatusStages(

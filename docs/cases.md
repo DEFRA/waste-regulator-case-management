@@ -300,15 +300,21 @@ closed before this behaviour keep their assignee.
 Any other value is rejected with `400 Bad Request` naming the accepted values.
 Under `name` and `assignee`, cases with no value (missing or empty) come last
 in either direction. Under every sort but `date`, ties are broken oldest
-submitted first, then by id, whatever `dir` is: `dir` reverses only the main
-sort. Ties under `date` are broken by id. Either way paging is stable.
+submitted first, then by id, whatever `dir` is. Ties under `date` are broken by
+id. Either way paging is stable.
 
-`name` and `assignee` sort on `organisationNameSortKey` and
-`assignedToNameSortKey`, which are worked out from the names each time a case is
-written. They are stored only in the `cases` collection: API responses and audit
-events leave them out. At startup `CaseSortKeyBackfill` adds them to cases
-written before they existed. Until then those cases sort on the lower-cased
-name, which ignores case for unaccented letters only.
+Closing a case unassigns it, so `assignee` breaks ties by `closedByName` before
+submission time. It ignores case and accents and follows `dir`, with cases that
+have no `closedByName` last in either direction. Cases with no assignee therefore
+list the closed ones by who closed them, then the open ones.
+
+`name` sorts on `organisationNameSortKey`, and `assignee` on
+`assignedToNameSortKey` then `closedByNameSortKey`. These keys are worked out
+from the names each time a case is written. They are stored only in the `cases`
+collection: API responses and audit events leave them out. At startup
+`CaseSortKeyBackfill` adds them to cases written before they existed. Until then
+those cases sort on the lower-cased name, which ignores case for unaccented
+letters only.
 
 ### Endpoints
 
