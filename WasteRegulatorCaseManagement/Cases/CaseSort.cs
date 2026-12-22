@@ -35,7 +35,7 @@ internal static class CaseSort
 	/// Map each state id to a workflow rank derived from the order states are
 	/// declared in on their <see cref="CaseModuleConfig"/>: data-driven from the
 	/// registry rather than hardcoded, so a case type's declared state order IS
-	/// its sort order.
+	/// its sort order. Reopen states come after the main states.
 	/// First declaration wins when types share an id, with types taken in
 	/// case type order so the ranks do not depend on the order they loaded in.
 	/// </summary>
@@ -47,7 +47,7 @@ internal static class CaseSort
 		var next = 0;
 		foreach (var type in registry.Types.OrderBy(type => type.CaseType, StringComparer.Ordinal))
 		{
-			foreach (var state in type.States)
+			foreach (var state in type.AllStates())
 			{
 				if (!rank.ContainsKey(state.Id))
 				{

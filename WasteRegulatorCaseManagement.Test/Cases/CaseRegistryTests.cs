@@ -100,4 +100,135 @@ public class CaseRegistryTests
 		load.Should().Throw<InvalidCaseModuleConfigException>().WithMessage("*action 'accept'*");
 	}
 
+	[Fact]
+	public void Load_accepts_a_type_with_a_reopen_workflow()
+	{
+		// Arrange
+		var registry = new CaseRegistry([]);
+		var reopenable = TestCaseType.Reopenable();
+
+		// Act
+		registry.Load([reopenable]);
+
+		// Assert
+		registry.Find("reopenable").Should().BeSameAs(reopenable);
+	}
+
+	[Fact]
+	public void Load_throws_when_a_reopen_from_state_is_not_declared()
+	{
+		// Arrange
+		var registry = new CaseRegistry([]);
+		var invalid = TestCaseType.Reopenable(reopen: TestCaseType.ReopenWorkflow(fromStateIds: ["approved"]));
+
+		// Act
+		var load = () => registry.Load([invalid]);
+
+		// Assert
+		load.Should().Throw<InvalidCaseModuleConfigException>().WithMessage("*reopened from undeclared state 'approved'*");
+	}
+
+	[Fact]
+	public void Load_throws_when_a_reopen_from_state_is_open()
+	{
+		// Arrange
+		var registry = new CaseRegistry([]);
+		var invalid = TestCaseType.Reopenable(reopen: TestCaseType.ReopenWorkflow(fromStateIds: ["submitted"]));
+
+		// Act
+		var load = () => registry.Load([invalid]);
+
+		// Assert
+		load.Should().Throw<InvalidCaseModuleConfigException>().WithMessage("*reopened from open state 'submitted'*");
+	}
+
+	[Fact]
+	public void Load_throws_when_the_reopened_state_is_not_a_reopen_state()
+	{
+		// Arrange
+		var registry = new CaseRegistry([]);
+		var invalid = TestCaseType.Reopenable(reopen: TestCaseType.ReopenWorkflow(reopenedStateId: "submitted"));
+
+		// Act
+		var load = () => registry.Load([invalid]);
+
+		// Assert
+		load.Should().Throw<InvalidCaseModuleConfigException>().WithMessage("*reopens into 'submitted', which is not one of its reopen states*");
+	}
+
+	[Fact]
+	public void Load_throws_when_the_reopened_state_is_closed()
+	{
+		// Arrange
+		var registry = new CaseRegistry([]);
+		var invalid = TestCaseType.Reopenable(reopen: TestCaseType.ReopenWorkflow(reopenedStateId: "closed-no-change"));
+
+		// Act
+		var load = () => registry.Load([invalid]);
+
+		// Assert
+		load.Should().Throw<InvalidCaseModuleConfigException>().WithMessage("*reopens into closed state 'closed-no-change'*");
+	}
+
+	[Theory]
+	[InlineData("reopened", "approved")]
+	[InlineData("submitted", "cancelled-after-reopen")]
+	[InlineData("reopened", "accepted")]
+	public void Load_throws_when_a_reopen_transition_leaves_the_reopen_states(string fromStateId, string toStateId)
+	{
+		// Arrange
+		var registry = new CaseRegistry([]);
+		var invalid = TestCaseType.Reopenable(reopen: TestCaseType.ReopenWorkflow(
+			transitions: [new CaseTransition("cancel", "Cancel", fromStateId, toStateId)]));
+
+		// Act
+		var load = () => registry.Load([invalid]);
+
+		// Assert
+		load.Should().Throw<InvalidCaseModuleConfigException>().WithMessage("*reopen action 'cancel' moves between states that are not its reopen states*");
+	}
+
+	[Fact]
+	public void Load_throws_when_a_reopen_state_repeats_a_state_id()
+	{
+		// Arrange
+		var registry = new CaseRegistry([]);
+		var invalid = TestCaseType.Reopenable(reopen: TestCaseType.ReopenWorkflow(
+			states:
+			[
+				new CaseState("reopened", "Reopened"),
+				new CaseState("cancelled-after-reopen", "Cancelled", IsTerminal: true),
+				new CaseState("closed-no-change", "Closed with no change", IsTerminal: true),
+				new CaseState("CANCELLED", "Cancelled", IsTerminal: true),
+			]));
+
+		// Act
+		var load = () => registry.Load([invalid]);
+
+		// Assert
+		load.Should().Throw<InvalidCaseModuleConfigException>().WithMessage("*declares state 'CANCELLED' more than once*");
+	}
+
+	[Theory]
+	[InlineData("fromStateIds")]
+	[InlineData("states")]
+	[InlineData("transitions")]
+	public void Load_throws_when_the_reopen_workflow_leaves_out_a_list(string missing)
+	{
+		// Arrange
+		var registry = new CaseRegistry([]);
+		var complete = TestCaseType.ReopenWorkflow();
+		var reopen = new CaseReopenWorkflow(
+			missing == "fromStateIds" ? null! : complete.FromStateIds,
+			complete.ReopenedStateId,
+			missing == "states" ? null! : complete.States,
+			missing == "transitions" ? null! : complete.Transitions);
+		var invalid = TestCaseType.Reopenable(reopen: reopen);
+
+		// Act
+		var load = () => registry.Load([invalid]);
+
+		// Assert
+		load.Should().Throw<InvalidCaseModuleConfigException>().WithMessage("*reopen workflow without 'fromStateIds', 'states' or 'transitions'*");
+	}
 }

@@ -404,7 +404,7 @@ public sealed class CaseService : ICaseService
 		failure = null;
 
 		var actionTransitions = template
-			.Transitions.Where(t =>
+			.AllTransitions().Where(t =>
 				string.Equals(t.ActionId, actionId, StringComparison.OrdinalIgnoreCase)
 			)
 			.ToList();
@@ -1197,7 +1197,7 @@ public sealed class CaseService : ICaseService
 		IReadOnlyCollection<CaseTransition> available = isTerminal
 			? Array.Empty<CaseTransition>()
 			: template
-				.Transitions.Where(t =>
+				.AllTransitions().Where(t =>
 					string.Equals(
 						t.FromStateId,
 						caseRecord.StateId,
@@ -1253,10 +1253,21 @@ public sealed class CaseService : ICaseService
 	/// snapshot stored on the case wins so that historical items keep
 	/// their original action set even if the live type has since changed; the
 	/// live type is used only as a fallback for items submitted without a
-	/// snapshot.
+	/// snapshot. A snapshot taken before the type had a reopen workflow takes
+	/// the live type's, so cases submitted before it can be reopened.
 	/// </summary>
-	private ICaseTemplate? ResolveTemplate(Case caseRecord) =>
-		caseRecord.TemplateSnapshot ?? (ICaseTemplate?)_registry.Find(caseRecord.CaseType);
+	private ICaseTemplate? ResolveTemplate(Case caseRecord)
+	{
+		var live = _registry.Find(caseRecord.CaseType);
+		if (caseRecord.TemplateSnapshot is not { } snapshot)
+		{
+			return live;
+		}
+
+		return snapshot.Reopen is null && live?.Reopen is { } liveReopen
+			? snapshot.WithReopen(liveReopen)
+			: snapshot;
+	}
 
 	/// <summary>
 	/// Refuse assignment and unassignment of a concluded case. They are the

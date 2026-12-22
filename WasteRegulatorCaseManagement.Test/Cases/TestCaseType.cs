@@ -12,7 +12,8 @@ internal static class TestCaseType
 		string displayName,
 		CaseState? initialState = null,
 		IReadOnlyCollection<CaseState>? states = null,
-		IReadOnlyCollection<CaseTransition>? transitions = null)
+		IReadOnlyCollection<CaseTransition>? transitions = null,
+		CaseReopenWorkflow? reopen = null)
 	{
 		var initial = initialState ?? new CaseState("submitted", "Submitted");
 		return new CaseModuleConfig
@@ -23,6 +24,62 @@ internal static class TestCaseType
 			InitialStateId = initial.Id,
 			States = states ?? [initial],
 			Transitions = transitions ?? [],
+			Reopen = reopen,
 		};
 	}
+
+	/// <summary>The main states of <see cref="Reopenable"/>.</summary>
+	public static IReadOnlyCollection<CaseState> ReopenableStates { get; } =
+	[
+		new CaseState("submitted", "Submitted"),
+		new CaseState("accepted", "Accepted", IsTerminal: true),
+		new CaseState("cancelled", "Cancelled", IsTerminal: true),
+	];
+
+	/// <summary>The main transitions of <see cref="Reopenable"/>.</summary>
+	public static IReadOnlyCollection<CaseTransition> ReopenableTransitions { get; } =
+	[
+		new CaseTransition("accept", "Accept", "submitted", "accepted"),
+		new CaseTransition("cancel", "Cancel", "submitted", "cancelled", ["reason"]),
+	];
+
+	/// <summary>
+	/// A reopen workflow shaped like CSoC's: accepted and closed-no-change
+	/// cases can be reopened, then cancelled or closed with no change.
+	/// </summary>
+	public static CaseReopenWorkflow ReopenWorkflow(
+		IReadOnlyCollection<string>? fromStateIds = null,
+		string reopenedStateId = "reopened",
+		IReadOnlyCollection<CaseState>? states = null,
+		IReadOnlyCollection<CaseTransition>? transitions = null) =>
+		new(
+			fromStateIds ?? ["accepted", "closed-no-change"],
+			reopenedStateId,
+			states ??
+			[
+				new CaseState("reopened", "Reopened"),
+				new CaseState("cancelled-after-reopen", "Cancelled", IsTerminal: true),
+				new CaseState("closed-no-change", "Closed with no change", IsTerminal: true),
+			],
+			transitions ??
+			[
+				new CaseTransition("cancel", "Cancel", "reopened", "cancelled-after-reopen", ["reason"]),
+				new CaseTransition("close-no-change", "Close with no change", "reopened", "closed-no-change", ["reason"]),
+			]);
+
+	/// <summary>A case type with a main workflow and a reopen workflow.</summary>
+	public static CaseModuleConfig Reopenable(
+		string caseType = "reopenable",
+		string templateVersion = "v1",
+		CaseReopenWorkflow? reopen = null) =>
+		new()
+		{
+			CaseType = caseType,
+			DisplayName = "Reopenable",
+			TemplateVersion = templateVersion,
+			InitialStateId = "submitted",
+			States = ReopenableStates,
+			Transitions = ReopenableTransitions,
+			Reopen = reopen ?? ReopenWorkflow(),
+		};
 }

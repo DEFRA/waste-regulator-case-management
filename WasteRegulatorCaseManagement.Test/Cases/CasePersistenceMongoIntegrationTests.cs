@@ -148,6 +148,33 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 	}
 
 	[Fact]
+	public async Task GetByIdAsync_round_trips_a_snapshot_with_a_reopen_workflow()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var now = _time.GetUtcNow().UtcDateTime;
+		var snapshot = CaseTemplateSnapshot.Capture(TestCaseType.Reopenable());
+		var caseRecord = new Case
+		{
+			SourceSystemId = Ulid.NewUlid().ToString(),
+			CompletionEvent = CaseTestCompletionEvent.DefaultSpec,
+			Nation = "ENGLAND",
+			OrgId = "test-org",
+			CaseType = "reopenable",
+			StateId = "submitted",
+			SubmittedAt = now,
+			LastModifiedAt = now,
+			TemplateSnapshot = snapshot,
+			TemplateVersion = snapshot.TemplateVersion,
+			Timeline = { CreatedEntry(now) },
+		};
+
+		await _persistence.CreateAsync(caseRecord, ct);
+
+		var fetched = await _persistence.GetByIdAsync(caseRecord.Id, ct);
+		TestAsserts.NotNull(fetched).TemplateSnapshot.Should().BeEquivalentTo(snapshot);
+	}
+
+	[Fact]
 	public async Task DefineIndexes_creates_the_documented_indexes_on_startup()
 	{
 		// Arrange
@@ -734,5 +761,6 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 		ArgumentNullException.ThrowIfNull(fetched.TemplateSnapshot);
 		fetched.TemplateSnapshot.States.Should().ContainSingle(s => s.Id == "submitted")
 			.Which.DisplayName.Should().Be("Submitted");
+		fetched.TemplateSnapshot.Reopen.Should().BeNull();
 	}
 }

@@ -44,6 +44,17 @@ public class CaseSortTests
 	}
 
 	[Fact]
+	public void StatusRank_ranks_reopen_states_after_the_main_states_in_declaration_order()
+	{
+		var registry = Registry(TestCaseType.Reopenable());
+
+		var rank = CaseSort.StatusRank(registry);
+
+		rank.OrderBy(kv => kv.Value).Select(kv => kv.Key).Should().Equal(
+			"submitted", "accepted", "cancelled", "reopened", "cancelled-after-reopen", "closed-no-change");
+	}
+
+	[Fact]
 	public void StatusRank_is_case_insensitive()
 	{
 		var registry = Registry(TestCaseType.Create("t1", "T1", states: new[]

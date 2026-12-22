@@ -96,4 +96,21 @@ public sealed class CaseModuleConfigLoaderTests : IAsyncDisposable
 		// Assert
 		TestAsserts.NotNull(_registry.Find("CSoC")).DisplayName.Should().Be("CSoC");
 	}
+
+	[Fact]
+	public async Task Start_loads_a_stored_case_type_with_its_reopen_workflow()
+	{
+		// Arrange
+		var cancellationToken = TestContext.Current.CancellationToken;
+		var reopenable = TestCaseType.Reopenable();
+		await _clientFactory
+			.GetCollection<CaseModuleConfig>("caseModuleConfig")
+			.InsertOneAsync(reopenable, cancellationToken: cancellationToken);
+
+		// Act
+		await _loader.StartAsync(cancellationToken);
+
+		// Assert
+		TestAsserts.NotNull(_registry.Find("reopenable")).Reopen.Should().BeEquivalentTo(reopenable.Reopen);
+	}
 }
