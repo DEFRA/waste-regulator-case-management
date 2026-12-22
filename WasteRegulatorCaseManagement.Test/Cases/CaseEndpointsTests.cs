@@ -40,6 +40,17 @@ public class CaseEndpointsTests
 
 	private const string CaseType = "test-type";
 	private const string ReopenableCaseType = "reopenable";
+
+	private const string DefaultOrganisationName = "Acme Packaging Ltd";
+	private const string ReopenReason = "Producer's evidence found to be invalid on audit";
+
+	private static readonly object s_reopenBody = new
+	{
+		reason = ReopenReason,
+		actorName = "Sam Patel",
+		actorEmail = "sam.patel@example.gov.uk",
+	};
+
 	private readonly MongoIntegrationFixture _fixture;
 
 	public CaseEndpointsTests(MongoIntegrationFixture fixture) => _fixture = fixture;
@@ -1659,15 +1670,6 @@ public class CaseEndpointsTests
 		return body.Id;
 	}
 
-	private const string ReopenReason = "Producer's evidence found to be invalid on audit";
-
-	private static readonly object s_reopenBody = new
-	{
-		reason = ReopenReason,
-		actorName = "Sam Patel",
-		actorEmail = "sam.patel@example.gov.uk",
-	};
-
 	[Fact]
 	public async Task Reopen_an_accepted_CSoC_case_returns_200_with_the_reopened_case()
 	{
@@ -1978,7 +1980,8 @@ public class CaseEndpointsTests
 	private static async Task<string> SubmitClosedCSoCCaseAsync(
 		HttpClient client,
 		string initialState,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken,
+		string organisationName = DefaultOrganisationName)
 	{
 		var response = await client.PostAsJsonAsync(
 			"/cases",
@@ -1993,6 +1996,7 @@ public class CaseEndpointsTests
 				closedById = "earlier-caseworker",
 				closedByName = "Earlier Caseworker",
 				closedAt = "2026-12-01T09:00:00Z",
+				displayData = new { organisationName = new { value = organisationName, type = "string" } },
 			},
 			cancellationToken
 		);
@@ -2436,6 +2440,54 @@ public class CaseEndpointsTests
 	}
 
 	[Fact]
+	public async Task Search_returns_a_reopened_CSoC_case_with_the_actions_its_state_allows()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var caseId = await ReopenedCSoCCaseAsync(client, cancellationToken, "Reopened Search Ltd");
+
+		var body = TestAsserts.NotNull(
+			await client.GetFromJsonAsync<CaseListResponse>("/cases/search?search=reopened%20search", cancellationToken));
+
+		body.Items.Should().ContainSingle().Which.Should().BeEquivalentTo(
+			new
+			{
+				Id = caseId,
+				StateId = "REOPENED",
+				IsTerminal = false,
+				AvailableActions = new[]
+				{
+					new { ActionId = "cancel", DisplayName = "Cancel" },
+					new { ActionId = "close-no-change", DisplayName = "Close with no change" },
+				},
+			},
+			options => options.WithStrictOrdering());
+	}
+
+	[Theory]
+	[InlineData("cancel", "CANCELLED_AFTER_REOPEN")]
+	[InlineData("close-no-change", "CLOSED_NO_CHANGE")]
+	public async Task Search_returns_a_CSoC_case_closed_after_reopening_as_terminal_with_no_actions(string actionId, string closedState)
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+		var caseId = await ClosedAfterReopenCSoCCaseAsync(client, actionId, cancellationToken, "Closed Again Search Ltd");
+
+		var body = TestAsserts.NotNull(
+			await client.GetFromJsonAsync<CaseListResponse>("/cases/search?search=CLOSED%20AGAIN", cancellationToken));
+
+		body.Items.Should().ContainSingle().Which.Should().BeEquivalentTo(new
+		{
+			Id = caseId,
+			StateId = closedState,
+			IsTerminal = true,
+			AvailableActions = Array.Empty<object>(),
+		});
+	}
+
+	[Fact]
 	public async Task Get_list_by_the_three_reopen_states_returns_every_reopened_case_including_one_loaded_cancelled_after_reopen()
 	{
 		var cancellationToken = TestContext.Current.CancellationToken;
@@ -2576,9 +2628,12 @@ public class CaseEndpointsTests
 	}
 
 	// An accepted CSoC case, reopened by the caller, who is then its assignee.
-	private static async Task<string> ReopenedCSoCCaseAsync(HttpClient client, CancellationToken cancellationToken)
+	private static async Task<string> ReopenedCSoCCaseAsync(
+		HttpClient client,
+		CancellationToken cancellationToken,
+		string organisationName = DefaultOrganisationName)
 	{
-		var caseId = await SubmitClosedCSoCCaseAsync(client, "ACCEPTED", cancellationToken);
+		var caseId = await SubmitClosedCSoCCaseAsync(client, "ACCEPTED", cancellationToken, organisationName);
 		var response = await client.PostAsJsonAsync($"/cases/{caseId}/reopen", s_reopenBody, cancellationToken);
 		response.EnsureSuccessStatusCode();
 		return caseId;
@@ -2587,9 +2642,10 @@ public class CaseEndpointsTests
 	private static async Task<string> ClosedAfterReopenCSoCCaseAsync(
 		HttpClient client,
 		string actionId,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken,
+		string organisationName = DefaultOrganisationName)
 	{
-		var caseId = await ReopenedCSoCCaseAsync(client, cancellationToken);
+		var caseId = await ReopenedCSoCCaseAsync(client, cancellationToken, organisationName);
 		var response = await client.PostAsJsonAsync(
 			$"/cases/{caseId}/actions/{actionId}",
 			new { decision = new { reason = "Evidence checked again" }, actorName = "Sam Patel", actorEmail = "sam.patel@example.gov.uk" },
