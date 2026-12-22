@@ -40,7 +40,7 @@ public sealed class CaseModuleConfigLoaderTests : IAsyncDisposable
 			.Find(c => c.CaseType == "CSoC")
 			.SingleAsync(cancellationToken);
 		stored.InitialStateId.Should().Be("SUBMITTED");
-		stored.States.Where(s => s.IsTerminal).Select(s => s.Id).Should().Equal("ACCEPTED", "CANCELLED");
+		stored.States.Where(s => s.IsTerminal).Select(s => s.Id).Should().Equal("CANCELLED", "ACCEPTED");
 		stored.Transitions.Select(t => t.ActionId).Should().Equal("accept", "cancel");
 	}
 
@@ -60,6 +60,16 @@ public sealed class CaseModuleConfigLoaderTests : IAsyncDisposable
 				States = new[] { new { Id = "CANCELLED", DisplayName = "Cancelled", IsTerminal = true } },
 				Transitions = Array.Empty<object>(),
 			}
+		);
+	}
+
+	[Fact]
+	public async Task Embedded_configurations_sort_status_as_submitted_then_cancelled_then_accepted()
+	{
+		await _loader.StartAsync(TestContext.Current.CancellationToken);
+
+		CaseSort.StatusRank(_registry).Should().BeEquivalentTo(
+			new Dictionary<string, int> { ["SUBMITTED"] = 0, ["CANCELLED"] = 1, ["ACCEPTED"] = 2 }
 		);
 	}
 

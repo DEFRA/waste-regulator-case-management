@@ -147,8 +147,8 @@ for example `CSoC.json`:
   "initialStateId": "SUBMITTED",
   "states": [
     { "id": "SUBMITTED", "displayName": "Submitted" },
-    { "id": "ACCEPTED", "displayName": "Accepted", "isTerminal": true },
-    { "id": "CANCELLED", "displayName": "Cancelled", "isTerminal": true }
+    { "id": "CANCELLED", "displayName": "Cancelled", "isTerminal": true },
+    { "id": "ACCEPTED", "displayName": "Accepted", "isTerminal": true }
   ],
   "transitions": [
     { "actionId": "accept", "displayName": "Accept", "fromStateId": "SUBMITTED", "toStateId": "ACCEPTED" },
@@ -160,7 +160,9 @@ for example `CSoC.json`:
 Every file in the folder is embedded in the assembly and written to
 `caseModuleConfig` at startup, replacing the stored copy, so a deployment
 carries its case types with it. Startup fails if the initial state or a
-transition names a state the file does not declare. Change
+transition names a state the file does not declare. The order of `states` is
+the order `sort=status` lists cases in, so for CSoC `asc` is submitted (shown to
+regulators as Pending), cancelled, accepted, and `desc` is the reverse. Change
 `templateVersion` whenever a change would render existing cases
 inconsistently (see below).
 
