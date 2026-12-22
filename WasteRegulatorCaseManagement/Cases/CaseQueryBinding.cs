@@ -21,6 +21,32 @@ internal static class CaseQueryBinding
 			AssignedTo: AssignedTo(request.AssignedTo)
 		);
 
+	public static CaseQuery FromSearchRequest(CaseSearchRequest request)
+	{
+		var sort = Value(request.Sort);
+		var sortDescending = SortDescending(request.Dir);
+		if (string.IsNullOrEmpty(sort))
+		{
+			sort = CaseSort.DateSubmittedToken;
+			sortDescending ??= true;
+		}
+		else if (!CaseSort.IsSearchSortToken(sort))
+		{
+			sort = CaseSort.DateSubmittedToken;
+		}
+
+		return new(
+			CaseTypes: Values(request.CaseType),
+			OrganisationSearch: Value(request.Search),
+			RelevantYear: request.RelevantYear,
+			Page: request.Page ?? 1,
+			PageSize: request.PageSize ?? CaseQuery.DefaultPageSize,
+			ProducerTypes: Values(request.ProducerType),
+			Sort: sort,
+			SortDescending: sortDescending
+		);
+	}
+
 	private static IReadOnlyCollection<CaseAssignedTo>? AssignedTo(string[]? values) =>
 		Values(values)?.Select(value => value switch
 		{

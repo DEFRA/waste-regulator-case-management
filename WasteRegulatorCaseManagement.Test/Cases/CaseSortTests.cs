@@ -121,8 +121,44 @@ public class CaseSortTests
 		CaseSort.BuildStages(token, descendingOverride: null, s_rank).Should().BeNull();
 	}
 
+	[Fact]
+	public void BuildStages_dateSubmitted_defaults_to_descending()
+	{
+		var stages = CaseSort.BuildStages("dateSubmitted", descendingOverride: null, s_rank);
+
+		Assert.NotNull(stages);
+		using var scope = new AssertionScope();
+		Assert.NotNull(stages.Value.AddFields);
+		stages.Value.AddFields.Contains(CaseSort.DateSubmittedSortField).Should().BeTrue();
+		stages.Value.Sort[CaseSort.DateSubmittedSortField].AsInt32.Should().Be(-1);
+	}
+
+	[Fact]
+	public void BuildStages_dateSubmitted_ascending_honours_dir()
+	{
+		var stages = CaseSort.BuildStages("dateSubmitted", descendingOverride: false, s_rank);
+
+		Assert.NotNull(stages);
+		stages.Value.Sort[CaseSort.DateSubmittedSortField].AsInt32.Should().Be(1);
+	}
+
+	[Fact]
+	public void BuildStages_dateSubmitted_parses_display_date_with_submittedAt_fallback()
+	{
+		var stages = CaseSort.BuildStages("dateSubmitted", descendingOverride: null, s_rank);
+
+		Assert.NotNull(stages);
+		var convert = stages.Value.AddFields![CaseSort.DateSubmittedSortField]["$convert"].AsBsonDocument;
+		using var scope = new AssertionScope();
+		convert["input"].AsString.Should().Be("$displayData.dateSubmitted.value");
+		convert["to"].AsString.Should().Be("date");
+		convert["onError"].AsString.Should().Be("$submittedAt");
+		convert["onNull"].AsString.Should().Be("$submittedAt");
+	}
+
 	[Theory]
 	[InlineData("Status", CaseSort.RankField)]
+	[InlineData("dateSubmitted", CaseSort.DateSubmittedSortField)]
 	public void BuildStages_normalises_token_casing_and_whitespace(string token, string expectedComputedField)
 	{
 		// Trimmed + lower-cased before matching, and — crucially — resolves to
@@ -130,8 +166,9 @@ public class CaseSortTests
 		// column's $addFields stage, not merely that some stage came back.
 		var stages = CaseSort.BuildStages(token, descendingOverride: null, s_rank);
 
-		stages.Should().NotBeNull();
-		stages!.Value.AddFields!.Contains(expectedComputedField).Should().BeTrue(
+		Assert.NotNull(stages);
+		Assert.NotNull(stages.Value.AddFields);
+		stages.Value.AddFields.Contains(expectedComputedField).Should().BeTrue(
 			$"Token '{token}' should resolve to the stage adding '{expectedComputedField}'.");
 	}
 
@@ -147,8 +184,10 @@ public class CaseSortTests
 	{
 		var stages = CaseSort.BuildStages("status", descendingOverride: null, s_rank);
 
-		var (addFields, sort) = stages!.Value;
-		var switchDoc = addFields![CaseSort.RankField]["$switch"].AsBsonDocument;
+		Assert.NotNull(stages);
+		var (addFields, sort) = stages.Value;
+		Assert.NotNull(addFields);
+		var switchDoc = addFields[CaseSort.RankField]["$switch"].AsBsonDocument;
 		var branches = switchDoc["branches"].AsBsonArray;
 		branches.Count.Should().Be(3);
 		using var scope = new AssertionScope();
@@ -168,7 +207,8 @@ public class CaseSortTests
 	{
 		var stages = CaseSort.BuildStages("status", descendingOverride: true, s_rank);
 
-		var (_, sort) = stages!.Value;
+		Assert.NotNull(stages);
+		var (_, sort) = stages.Value;
 		sort[CaseSort.RankField].AsInt32.Should().Be(-1);
 	}
 

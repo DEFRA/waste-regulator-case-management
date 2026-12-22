@@ -1,3 +1,4 @@
+using AwesomeAssertions.Execution;
 using Microsoft.AspNetCore.Http;
 using WasteRegulatorCaseManagement.Cases;
 
@@ -6,6 +7,58 @@ namespace WasteRegulatorCaseManagement.Test.Cases;
 public class CaseQueryBindingTests
 {
 	private static readonly CaseListRequest s_noFilters = new();
+
+	[Fact]
+	public void SearchRequestBindsOrganisationSearchAndRelevantYear()
+	{
+		var query = CaseQueryBinding.FromSearchRequest(
+			new CaseSearchRequest
+			{
+				Search = " Halton ",
+				CaseType = ["CSoC"],
+				ProducerType = ["DIRECT_PRODUCER"],
+				RelevantYear = 2026,
+				Page = 2,
+				PageSize = 50,
+			}
+		);
+
+		using var scope = new AssertionScope();
+		query.OrganisationSearch.Should().Be(" Halton ");
+		query.NormalisedOrganisationSearch.Should().Be("Halton");
+		query.Search.Should().BeNull();
+		query.CaseTypes.Should().Equal("CSoC");
+		query.ProducerTypes.Should().Equal("DIRECT_PRODUCER");
+		query.RelevantYear.Should().Be(2026);
+		query.Page.Should().Be(2);
+		query.PageSize.Should().Be(50);
+		query.Sort.Should().Be(CaseSort.DateSubmittedToken);
+		query.SortDescending.Should().BeTrue();
+	}
+
+	[Fact]
+	public void SearchRequestHonoursExplicitSortAndDirection()
+	{
+		var query = CaseQueryBinding.FromSearchRequest(
+			new CaseSearchRequest { Search = "Acme", Sort = "dateSubmitted", Dir = "asc" }
+		);
+
+		using var scope = new AssertionScope();
+		query.Sort.Should().Be("dateSubmitted");
+		query.SortDescending.Should().BeFalse();
+	}
+
+	[Fact]
+	public void SearchRequest_normalises_unknown_sort_to_dateSubmitted_and_honours_dir()
+	{
+		var query = CaseQueryBinding.FromSearchRequest(
+			new CaseSearchRequest { Search = "Acme", Sort = "unknown", Dir = "asc" }
+		);
+
+		using var scope = new AssertionScope();
+		query.Sort.Should().Be(CaseSort.DateSubmittedToken);
+		query.SortDescending.Should().BeFalse();
+	}
 
 	[Fact]
 	public void OrgIdIsNullWhenTheQueryValueIsWhitespace()

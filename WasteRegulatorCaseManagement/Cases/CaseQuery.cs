@@ -42,6 +42,15 @@ namespace WasteRegulatorCaseManagement.Cases;
 /// <see cref="CaseAssignedTo.Others"/> are relative to. Set from the caller's
 /// <c>user:id</c> claim, never from the query string.
 /// </param>
+/// <param name="OrganisationSearch">
+/// Matched partially and case-insensitively against the organisation name and
+/// organisation reference in <see cref="Case.DisplayData"/>. When set, the
+/// case-id <see cref="Search"/> is not applied. Whitespace-only values are ignored.
+/// </param>
+/// <param name="RelevantYear">
+/// Restrict to cases whose display data obligation year equals this value.
+/// Null means "any year".
+/// </param>
 public sealed record CaseQuery(
 	IReadOnlyCollection<string>? CaseTypes = null,
 	IReadOnlyCollection<string>? StateIds = null,
@@ -55,7 +64,9 @@ public sealed record CaseQuery(
 	bool? IsTerminal = null,
 	IReadOnlyCollection<string>? ProducerTypes = null,
 	IReadOnlyCollection<CaseAssignedTo>? AssignedTo = null,
-	string? CallerUserId = null)
+	string? CallerUserId = null,
+	string? OrganisationSearch = null,
+	int? RelevantYear = null)
 {
 	public const int DefaultPageSize = 20;
 	public const int MinPageSize = 1;
@@ -69,7 +80,7 @@ public sealed record CaseQuery(
 	public const int MaxPage = 1000;
 
 	/// <summary>The 1-based page number, clamped to [1, <see cref="MaxPage"/>].</summary>
-	public int NormalisedPage => Page < 1 ? 1 : Page > MaxPage ? MaxPage : Page;
+	public int NormalisedPage => Math.Clamp(Page, 1, MaxPage);
 
 	/// <summary>
 	/// True when <see cref="Page"/> exceeds <see cref="MaxPage"/>. Endpoints
@@ -79,9 +90,7 @@ public sealed record CaseQuery(
 	public bool ExceedsPageCap => Page > MaxPage;
 
 	/// <summary>The page size clamped into [<see cref="MinPageSize"/>, <see cref="MaxPageSize"/>].</summary>
-	public int NormalisedPageSize =>
-		PageSize < MinPageSize ? MinPageSize :
-		PageSize > MaxPageSize ? MaxPageSize : PageSize;
+	public int NormalisedPageSize => Math.Clamp(PageSize, MinPageSize, MaxPageSize);
 
 	/// <summary>Trimmed search needle, or <c>null</c> if blank/whitespace.</summary>
 	public string? NormalisedSearch =>
@@ -90,6 +99,10 @@ public sealed record CaseQuery(
 	/// <summary>Trimmed organisation id, or <c>null</c> if blank/whitespace.</summary>
 	public string? NormalisedOrgId =>
 		string.IsNullOrWhiteSpace(OrgId) ? null : OrgId.Trim();
+
+	/// <summary>Trimmed organisation search needle, or <c>null</c> if blank/whitespace.</summary>
+	public string? NormalisedOrganisationSearch =>
+		string.IsNullOrWhiteSpace(OrganisationSearch) ? null : OrganisationSearch.Trim();
 }
 
 /// <summary>
