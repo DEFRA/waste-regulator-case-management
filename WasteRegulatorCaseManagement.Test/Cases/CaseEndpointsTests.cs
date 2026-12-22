@@ -1432,9 +1432,9 @@ public class CaseEndpointsTests
 
 		var persisted = TestAsserts.NotNull(await factory.Persistence.GetByIdAsync(caseId, cancellationToken));
 		using var scope = new AssertionScope();
-		persisted.TemplateVersion.Should().Be("v2");
+		persisted.TemplateVersion.Should().Be("v1");
 		TestAsserts.NotNull(persisted.TemplateSnapshot).Should().BeEquivalentTo(
-			new { TemplateVersion = "v2", csoc.Reopen },
+			new { TemplateVersion = "v1", csoc.Reopen },
 			options => options.WithStrictOrdering());
 		TestAsserts.NotNull(persisted.TemplateSnapshot!.Reopen).ReopenedStateId.Should().Be("REOPENED");
 	}

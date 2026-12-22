@@ -156,7 +156,7 @@ for example `CSoC.json`:
 {
   "caseType": "CSoC",
   "displayName": "CSoC",
-  "templateVersion": "v2",
+  "templateVersion": "v1",
   "initialStateId": "SUBMITTED",
   "states": [
     { "id": "SUBMITTED", "displayName": "Submitted" },

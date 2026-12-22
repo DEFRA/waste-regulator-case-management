@@ -134,7 +134,7 @@ public sealed class CaseModuleConfigLoaderTests : IAsyncDisposable
 		var cancellationToken = TestContext.Current.CancellationToken;
 		var expected = new
 		{
-			TemplateVersion = "v2",
+			TemplateVersion = "v1",
 			Reopen = new CaseReopenWorkflow(
 				["ACCEPTED", "CLOSED_NO_CHANGE"],
 				"REOPENED",
