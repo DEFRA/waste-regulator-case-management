@@ -125,6 +125,42 @@ public class CaseEndpointsTests
 	}
 
 	[Fact]
+	public async Task Post_returns_unknown_case_type_for_the_removed_CSoC_cancelled_after_acceptance_type()
+	{
+		// Arrange
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = NewFactory();
+		using var client = factory.CreateClient();
+
+		// Act
+		var response = await client.PostAsJsonAsync(
+			"/cases",
+			new
+			{
+				caseType = "CSoCCancelledAfterAcceptance",
+				sourceSystemId = Ulid.NewUlid().ToString(),
+				completionEvent = CaseTestCompletionEvent.WireBody,
+				nation = "ENGLAND",
+				orgId = "org-00456",
+			},
+			cancellationToken
+		);
+
+		// Assert
+		using var scope = new AssertionScope();
+		response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+		var problem = TestAsserts.NotNull(await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken));
+		problem.Should().BeEquivalentTo(
+			new
+			{
+				Title = "Unknown case type",
+				Detail = "No case type is registered with id 'CSoCCancelledAfterAcceptance'.",
+			}
+		);
+		(await factory.AllItemsAsync(cancellationToken)).Should().BeEmpty();
+	}
+
+	[Fact]
 	public async Task Post_persists_case_in_initial_state_with_payload_and_submitter()
 	{
 		var cancellationToken = TestContext.Current.CancellationToken;

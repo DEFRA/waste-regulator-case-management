@@ -47,22 +47,33 @@ public sealed class CaseModuleConfigLoaderTests : IAsyncDisposable
 	}
 
 	[Fact]
-	public async Task Start_loads_the_embedded_CSoC_cancelled_after_acceptance_configuration()
+	public void The_embedded_configurations_are_only_CSoC()
 	{
+		// Act
+		var caseTypes = CaseModuleConfigLoader.EmbeddedConfigs().Select(c => c.CaseType);
+
+		// Assert
+		caseTypes.Should().Equal("CSoC");
+	}
+
+	[Fact]
+	public async Task Start_on_a_fresh_database_stores_and_registers_only_CSoC()
+	{
+		// Arrange
 		var cancellationToken = TestContext.Current.CancellationToken;
 
+		// Act
 		await _loader.StartAsync(cancellationToken);
 
-		var loaded = TestAsserts.NotNull(_registry.Find("CSoCCancelledAfterAcceptance"));
-		loaded.Should().BeEquivalentTo(
-			new
-			{
-				DisplayName = "CSoC cancelled after acceptance",
-				InitialStateId = "CANCELLED",
-				States = new[] { new { Id = "CANCELLED", DisplayName = "Cancelled", IsTerminal = true } },
-				Transitions = Array.Empty<object>(),
-			}
-		);
+		// Assert
+		var stored = await _clientFactory
+			.GetCollection<CaseModuleConfig>("caseModuleConfig")
+			.Find(FilterDefinition<CaseModuleConfig>.Empty)
+			.ToListAsync(cancellationToken);
+		using var scope = new AssertionScope();
+		stored.Select(c => c.CaseType).Should().Equal("CSoC");
+		_registry.Types.Select(c => c.CaseType).Should().Equal("CSoC");
+		_registry.Find("CSoCCancelledAfterAcceptance").Should().BeNull();
 	}
 
 	[Fact]
