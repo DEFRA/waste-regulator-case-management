@@ -207,145 +207,38 @@ public class CaseSearchEndpointsTests
 		problem.Detail.Should().Contain("requires a 'user:nation' claim");
 	}
 
-	[Fact]
-	public async Task Search_orders_by_declaration_date_submitted_descending()
+	[Theory]
+	[InlineData("", false)]
+	[InlineData("&sort=date", false)]
+	[InlineData("&sort=date&dir=desc", false)]
+	[InlineData("&sort=date&dir=asc", true)]
+	[InlineData("&dir=asc", true)]
+	[InlineData("&sort=unknown&dir=asc", true)]
+	public async Task Search_orders_by_submitted_date_newest_first_unless_ascending(string sort, bool expectOldestFirst)
 	{
 		var cancellationToken = TestContext.Current.CancellationToken;
 		await using var factory = new SearchFactory(_fixture);
 		using var client = factory.CreateClient();
-		var older = SearchableCase(
-			"Sort Order Older Ltd",
-			"100701",
-			dateSubmitted: "2026-12-01T10:00:00.000Z",
-			submittedAt: new DateTime(2026, 12, 21, 10, 0, 0, DateTimeKind.Utc)
-		);
+		var middle = SearchableCase(
+			"Sort Order Middle Ltd", "100701", submittedAt: new DateTime(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc));
 		var newer = SearchableCase(
-			"Sort Order Newer Ltd",
-			"100702",
-			dateSubmitted: "2026-12-20T10:00:00.000Z",
-			submittedAt: new DateTime(2026, 12, 01, 10, 0, 0, DateTimeKind.Utc)
-		);
-		await factory.SeedAsync(older, cancellationToken);
-		await factory.SeedAsync(newer, cancellationToken);
-
-		var body = TestAsserts.NotNull(
-			await client.GetFromJsonAsync<CaseListResponse>(
-				"/cases/search?search=Sort%20Order&relevantYear=2026",
-				cancellationToken
-			)
-		);
-
-		body.Items.Select(i => i.Id).Should().Equal(newer.Id, older.Id);
-	}
-
-	[Fact]
-	public async Task Search_orders_by_declaration_date_submitted_ascending_when_requested()
-	{
-		var cancellationToken = TestContext.Current.CancellationToken;
-		await using var factory = new SearchFactory(_fixture);
-		using var client = factory.CreateClient();
+			"Sort Order Newer Ltd", "100702", submittedAt: new DateTime(2026, 12, 20, 10, 0, 0, DateTimeKind.Utc));
 		var older = SearchableCase(
-			"Sort Asc Older Ltd",
-			"100711",
-			dateSubmitted: "2026-12-01T10:00:00.000Z"
-		);
-		var newer = SearchableCase(
-			"Sort Asc Newer Ltd",
-			"100712",
-			dateSubmitted: "2026-12-20T10:00:00.000Z"
-		);
-		await factory.SeedAsync(older, cancellationToken);
-		await factory.SeedAsync(newer, cancellationToken);
+			"Sort Order Older Ltd", "100703", submittedAt: new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc));
+		foreach (var item in new[] { middle, newer, older })
+		{
+			await factory.SeedAsync(item, cancellationToken);
+		}
 
 		var body = TestAsserts.NotNull(
 			await client.GetFromJsonAsync<CaseListResponse>(
-				"/cases/search?search=Sort%20Asc&relevantYear=2026&sort=dateSubmitted&dir=asc",
+				$"/cases/search?search=Sort%20Order&relevantYear=2026{sort}",
 				cancellationToken
 			)
 		);
 
-		body.Items.Select(i => i.Id).Should().Equal(older.Id, newer.Id);
-	}
-
-	[Fact]
-	public async Task Search_orders_by_submittedAt_when_dateSubmitted_is_absent()
-	{
-		var cancellationToken = TestContext.Current.CancellationToken;
-		await using var factory = new SearchFactory(_fixture);
-		using var client = factory.CreateClient();
-		var older = SearchableCase(
-			"Fallback Older Ltd",
-			"100721",
-			submittedAt: new DateTime(2026, 12, 01, 10, 0, 0, DateTimeKind.Utc)
-		);
-		var newer = SearchableCase(
-			"Fallback Newer Ltd",
-			"100722",
-			submittedAt: new DateTime(2026, 12, 20, 10, 0, 0, DateTimeKind.Utc)
-		);
-		await factory.SeedAsync(older, cancellationToken);
-		await factory.SeedAsync(newer, cancellationToken);
-
-		var body = TestAsserts.NotNull(
-			await client.GetFromJsonAsync<CaseListResponse>(
-				"/cases/search?search=Fallback&relevantYear=2026",
-				cancellationToken
-			)
-		);
-
-		body.Items.Select(i => i.Id).Should().Equal(newer.Id, older.Id);
-	}
-
-	[Fact]
-	public async Task Search_orders_by_submittedAt_when_dateSubmitted_is_empty()
-	{
-		var cancellationToken = TestContext.Current.CancellationToken;
-		await using var factory = new SearchFactory(_fixture);
-		using var client = factory.CreateClient();
-		var older = SearchableCase(
-			"Empty Date Older Ltd",
-			"100731",
-			dateSubmitted: "",
-			submittedAt: new DateTime(2026, 12, 01, 10, 0, 0, DateTimeKind.Utc)
-		);
-		var newer = SearchableCase(
-			"Empty Date Newer Ltd",
-			"100732",
-			dateSubmitted: "",
-			submittedAt: new DateTime(2026, 12, 20, 10, 0, 0, DateTimeKind.Utc)
-		);
-		await factory.SeedAsync(older, cancellationToken);
-		await factory.SeedAsync(newer, cancellationToken);
-
-		var body = TestAsserts.NotNull(
-			await client.GetFromJsonAsync<CaseListResponse>(
-				"/cases/search?search=Empty%20Date&relevantYear=2026",
-				cancellationToken
-			)
-		);
-
-		body.Items.Select(i => i.Id).Should().Equal(newer.Id, older.Id);
-	}
-
-	[Fact]
-	public async Task Search_unknown_sort_falls_back_to_dateSubmitted_and_honours_dir()
-	{
-		var cancellationToken = TestContext.Current.CancellationToken;
-		await using var factory = new SearchFactory(_fixture);
-		using var client = factory.CreateClient();
-		var older = SearchableCase("Unknown Sort Older Ltd", "100741", dateSubmitted: "2026-12-01T10:00:00.000Z");
-		var newer = SearchableCase("Unknown Sort Newer Ltd", "100742", dateSubmitted: "2026-12-20T10:00:00.000Z");
-		await factory.SeedAsync(older, cancellationToken);
-		await factory.SeedAsync(newer, cancellationToken);
-
-		var body = TestAsserts.NotNull(
-			await client.GetFromJsonAsync<CaseListResponse>(
-				"/cases/search?search=Unknown%20Sort&relevantYear=2026&sort=unknown&dir=asc",
-				cancellationToken
-			)
-		);
-
-		body.Items.Select(i => i.Id).Should().Equal(older.Id, newer.Id);
+		string[] newestFirst = [newer.Id, middle.Id, older.Id];
+		body.Items.Select(i => i.Id).Should().Equal(expectOldestFirst ? newestFirst.Reverse() : newestFirst);
 	}
 
 	[Fact]
@@ -423,7 +316,6 @@ public class CaseSearchEndpointsTests
 		string producerType = "DIRECT_PRODUCER",
 		string nation = "ENGLAND",
 		string obligationYear = "2026",
-		string? dateSubmitted = null,
 		DateTime? submittedAt = null
 	)
 	{
@@ -434,10 +326,6 @@ public class CaseSearchEndpointsTests
 			["organisationReference"] = new(organisationReference, "string"),
 			["obligationYear"] = new(obligationYear, "number"),
 		};
-		if (dateSubmitted is not null)
-		{
-			display["dateSubmitted"] = new(dateSubmitted, "date");
-		}
 
 		return new()
 		{

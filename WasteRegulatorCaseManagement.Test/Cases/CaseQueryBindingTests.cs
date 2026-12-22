@@ -32,31 +32,31 @@ public class CaseQueryBindingTests
 		query.RelevantYear.Should().Be(2026);
 		query.Page.Should().Be(2);
 		query.PageSize.Should().Be(50);
-		query.Sort.Should().Be(CaseSort.DateSubmittedToken);
-		query.SortDescending.Should().BeTrue();
+		query.Sort.Should().Be(CaseSort.DateToken);
+		query.SortDescending.Should().BeNull();
 	}
 
 	[Fact]
 	public void SearchRequestHonoursExplicitSortAndDirection()
 	{
 		var query = CaseQueryBinding.FromSearchRequest(
-			new CaseSearchRequest { Search = "Acme", Sort = "dateSubmitted", Dir = "asc" }
+			new CaseSearchRequest { Search = "Acme", Sort = "date", Dir = "asc" }
 		);
 
 		using var scope = new AssertionScope();
-		query.Sort.Should().Be("dateSubmitted");
+		query.Sort.Should().Be(CaseSort.DateToken);
 		query.SortDescending.Should().BeFalse();
 	}
 
 	[Fact]
-	public void SearchRequest_normalises_unknown_sort_to_dateSubmitted_and_honours_dir()
+	public void SearchRequest_normalises_unknown_sort_to_date_and_honours_dir()
 	{
 		var query = CaseQueryBinding.FromSearchRequest(
 			new CaseSearchRequest { Search = "Acme", Sort = "unknown", Dir = "asc" }
 		);
 
 		using var scope = new AssertionScope();
-		query.Sort.Should().Be(CaseSort.DateSubmittedToken);
+		query.Sort.Should().Be(CaseSort.DateToken);
 		query.SortDescending.Should().BeFalse();
 	}
 
@@ -131,7 +131,10 @@ public class CaseQueryBindingTests
 	}
 
 	[Theory]
+	[InlineData("name")]
+	[InlineData("date")]
 	[InlineData("status")]
+	[InlineData("assignee")]
 	public void SortTokenIsBound(string token)
 	{
 		var query = CaseQueryBinding.FromRequest(new CaseListRequest { Sort = token });
@@ -142,9 +145,9 @@ public class CaseQueryBindingTests
 	[Theory]
 	[InlineData("desc", true)]
 	[InlineData("DESC", true)]
-	[InlineData("descending", true)]
+	[InlineData(" desc ", true)]
 	[InlineData("asc", false)]
-	[InlineData("ascending", false)]
+	[InlineData("Asc", false)]
 	public void SortDirectionIsParsed(string dir, bool expectedDescending)
 	{
 		var query = CaseQueryBinding.FromRequest(new CaseListRequest { Dir = dir });
@@ -153,10 +156,9 @@ public class CaseQueryBindingTests
 	}
 
 	[Theory]
-	[InlineData("sideways")]
 	[InlineData("")]
 	[InlineData("   ")]
-	public void UnrecognisedOrBlankSortDirectionIsNull(string dir)
+	public void BlankSortDirectionIsNull(string dir)
 	{
 		var query = CaseQueryBinding.FromRequest(new CaseListRequest { Dir = dir });
 
@@ -170,5 +172,33 @@ public class CaseQueryBindingTests
 
 		query.Sort.Should().BeNull();
 		query.SortDescending.Should().BeNull();
+	}
+
+	[Fact]
+	public void KnownSortAndDirectionHaveNoError()
+	{
+		CaseQueryBinding.SortError(new CaseListRequest { Sort = "Name", Dir = "DESC" }).Should().BeNull();
+	}
+
+	[Fact]
+	public void MissingSortAndDirectionHaveNoError()
+	{
+		CaseQueryBinding.SortError(s_noFilters).Should().BeNull();
+	}
+
+	[Fact]
+	public void UnknownSortNamesTheAcceptedValues()
+	{
+		CaseQueryBinding.SortError(new CaseListRequest { Sort = "submitted" })
+			.Should().Be("'sort' must be one of 'name', 'date', 'status', 'assignee'.");
+	}
+
+	[Theory]
+	[InlineData("ascending")]
+	[InlineData("sideways")]
+	public void UnknownDirectionNamesTheAcceptedValues(string dir)
+	{
+		CaseQueryBinding.SortError(new CaseListRequest { Dir = dir })
+			.Should().Be("'dir' must be one of 'asc', 'desc'.");
 	}
 }

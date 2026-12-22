@@ -79,8 +79,7 @@ public static class CaseEndpoints
 				"Returns a page of the caller's nation whose organisation name or organisation ID contains "
 					+ "`search`, ignoring case. `search` is required. Filters combine: a case is returned only if it "
 					+ "matches every filter supplied. `relevantYear` keeps cases for that obligation year. "
-					+ "By default results are ordered by declaration date submitted (`displayData.dateSubmitted`), "
-					+ "newest first; override with `sort=dateSubmitted` and `dir=asc|desc`."
+					+ "Results are ordered by when they were submitted (`sort=date`), newest first unless `dir=asc`."
 			)
 			.ProducesProblem(StatusCodes.Status400BadRequest)
 			.ProducesProblem(StatusCodes.Status403Forbidden)
@@ -488,6 +487,15 @@ public static class CaseEndpoints
 		if (CaseNationScope.CallerNation(httpContext.User) is not { } nation)
 		{
 			return NationRequired();
+		}
+
+		if (CaseQueryBinding.SortError(request) is { } sortError)
+		{
+			return TypedResults.Problem(
+				title: "Invalid sort",
+				detail: sortError,
+				statusCode: StatusCodes.Status400BadRequest
+			);
 		}
 
 		var callerUserId = httpContext.User.FindFirstValue("user:id");

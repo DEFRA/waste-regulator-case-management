@@ -42,7 +42,7 @@ public sealed class CaseModuleConfigLoaderTests : IAsyncDisposable
 			.Find(c => c.CaseType == "CSoC")
 			.SingleAsync(cancellationToken);
 		stored.InitialStateId.Should().Be("SUBMITTED");
-		stored.States.Where(s => s.IsTerminal).Select(s => s.Id).Should().Equal("ACCEPTED", "CANCELLED");
+		stored.States.Where(s => s.IsTerminal).Select(s => s.Id).Should().Equal("CANCELLED", "ACCEPTED");
 		stored.Transitions.Select(t => t.ActionId).Should().Equal("accept", "cancel");
 	}
 
@@ -74,6 +74,15 @@ public sealed class CaseModuleConfigLoaderTests : IAsyncDisposable
 		stored.Select(c => c.CaseType).Should().Equal("CSoC");
 		_registry.Types.Select(c => c.CaseType).Should().Equal("CSoC");
 		_registry.Find("CSoCCancelledAfterAcceptance").Should().BeNull();
+	}
+
+	[Fact]
+	public async Task Embedded_configurations_sort_status_as_submitted_cancelled_accepted_then_the_reopen_states()
+	{
+		await _loader.StartAsync(TestContext.Current.CancellationToken);
+
+		CaseSort.StatusRank(_registry).OrderBy(kv => kv.Value).Select(kv => kv.Key).Should().Equal(
+			"SUBMITTED", "CANCELLED", "ACCEPTED", "REOPENED", "CANCELLED_AFTER_REOPEN", "CLOSED_NO_CHANGE");
 	}
 
 	[Fact]

@@ -5,8 +5,8 @@
   "initialStateId": "SUBMITTED",
   "states": [
     { "id": "SUBMITTED", "displayName": "Submitted" },
-    { "id": "ACCEPTED", "displayName": "Accepted", "isTerminal": true },
-    { "id": "CANCELLED", "displayName": "Cancelled", "isTerminal": true }
+    { "id": "CANCELLED", "displayName": "Cancelled", "isTerminal": true },
+    { "id": "ACCEPTED", "displayName": "Accepted", "isTerminal": true }
   ],
   "transitions": [
     { "actionId": "accept", "displayName": "Accept", "fromStateId": "SUBMITTED", "toStateId": "ACCEPTED" },

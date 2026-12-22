@@ -14,38 +14,28 @@ internal static class CaseQueryBinding
 			Page: request.Page ?? 1,
 			PageSize: request.PageSize ?? CaseQuery.DefaultPageSize,
 			Sort: Value(request.Sort),
-			SortDescending: SortDescending(request.Dir),
+			SortDescending: CaseSort.Descending(request.Dir),
 			OrgId: Value(request.OrgId),
 			ProducerTypes: Values(request.ProducerType),
 			IsTerminal: request.IsTerminal,
 			AssignedTo: AssignedTo(request.AssignedTo)
 		);
 
-	public static CaseQuery FromSearchRequest(CaseSearchRequest request)
-	{
-		var sort = Value(request.Sort);
-		var sortDescending = SortDescending(request.Dir);
-		if (string.IsNullOrEmpty(sort))
-		{
-			sort = CaseSort.DateSubmittedToken;
-			sortDescending ??= true;
-		}
-		else if (!CaseSort.IsSearchSortToken(sort))
-		{
-			sort = CaseSort.DateSubmittedToken;
-		}
-
-		return new(
+	/// <summary>
+	/// Search only sorts by date, so any other <c>sort</c> is treated as
+	/// <c>date</c>.
+	/// </summary>
+	public static CaseQuery FromSearchRequest(CaseSearchRequest request) =>
+		new(
 			CaseTypes: Values(request.CaseType),
 			OrganisationSearch: Value(request.Search),
 			RelevantYear: request.RelevantYear,
 			Page: request.Page ?? 1,
 			PageSize: request.PageSize ?? CaseQuery.DefaultPageSize,
 			ProducerTypes: Values(request.ProducerType),
-			Sort: sort,
-			SortDescending: sortDescending
+			Sort: CaseSort.DateToken,
+			SortDescending: CaseSort.Descending(request.Dir)
 		);
-	}
 
 	private static IReadOnlyCollection<CaseAssignedTo>? AssignedTo(string[]? values) =>
 		Values(values)?.Select(value => value switch
@@ -57,17 +47,24 @@ internal static class CaseQueryBinding
 		}).ToList();
 
 	/// <summary>
-	/// <c>desc</c>/<c>descending</c> → <c>true</c>, <c>asc</c>/<c>ascending</c>
-	/// → <c>false</c>, anything else → <c>null</c> so the requested sort column
-	/// applies its own natural default direction.
+	/// Why the request's <c>sort</c> or <c>dir</c> cannot be served, or
+	/// <c>null</c> when both are blank or accepted values.
 	/// </summary>
-	private static bool? SortDescending(string? dir) =>
-		dir?.Trim().ToLowerInvariant() switch
+	public static string? SortError(CaseListRequest request)
+	{
+		if (!CaseSort.IsValidToken(request.Sort))
 		{
-			"desc" or "descending" => true,
-			"asc" or "ascending" => false,
-			_ => null,
-		};
+			return $"'sort' must be one of {Quoted(CaseSort.Tokens)}.";
+		}
+		if (!CaseSort.IsValidDirection(request.Dir))
+		{
+			return $"'dir' must be one of {Quoted(CaseSort.Directions)}.";
+		}
+		return null;
+	}
+
+	private static string Quoted(IEnumerable<string> values) =>
+		string.Join(", ", values.Select(v => $"'{v}'"));
 
 	private static IReadOnlyCollection<string>? Values(string[]? values)
 	{

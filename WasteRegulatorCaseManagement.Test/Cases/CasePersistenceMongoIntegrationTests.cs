@@ -40,8 +40,16 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 		"awaiting-decision",
 		"queried",
 	];
-	private static readonly string[] s_expectedStatusRankDescending = ["q", "a", "s-new", "s-old"];
+	private static readonly string[] s_expectedStatusRankDescending = ["q", "a", "s-old", "s-new"];
+	private static readonly string[] s_expectedOldestFirstFirstPage = ["e", "d"];
+	private static readonly string[] s_expectedOldestFirstSecondPage = ["c", "b"];
+	private static readonly string[] s_expectedOldestFirstThirdPage = ["a"];
+	private static readonly string[] s_expectedOldestOfTheTiedFirst = ["old", "new"];
 	private static readonly string[] s_expectedThirdPage = ["e"];
+	private static readonly string[] s_expectedTextAscending = ["alpha", "beta", "gamma", "none-old", "empty", "none-new"];
+	private static readonly string[] s_expectedTextDescending = ["gamma", "beta", "alpha", "none-old", "empty", "none-new"];
+	private static readonly string[] s_expectedOldestSubmittedFirst = ["older", "middle", "newer"];
+	private static readonly string[] s_expectedNewestSubmittedFirstOfThree = ["newer", "middle", "older"];
 
 	/// <summary>
 	/// Deterministic timestamp seed used for every <see cref="Case"/>
@@ -362,7 +370,10 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 		string orgId,
 		string stateId = "submitted",
 		int submittedMinutesAgo = 0,
-		string? assignedToId = null
+		string? organisationName = null,
+		string? assigneeName = null,
+		string? assignedToId = null,
+		bool isTerminal = false
 	)
 	{
 		var now = _time.GetUtcNow().UtcDateTime;
@@ -376,7 +387,12 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 			StateId = stateId,
 			SubmittedAt = now.AddMinutes(-submittedMinutesAgo),
 			LastModifiedAt = now,
+			AssignedToName = assigneeName,
+			DisplayData = organisationName is null
+				? []
+				: new() { ["organisationName"] = new CaseDisplayField(organisationName, "string") },
 			AssignedToId = assignedToId,
+			IsTerminal = isTerminal,
 		};
 		await _clientFactory.GetCollection<Case>("cases").InsertOneAsync(item, cancellationToken: TestContext.Current.CancellationToken);
 	}
@@ -422,6 +438,144 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 		OrgOrder(page).Should().Equal(s_expectedNewestSubmittedFirst);
 	}
 
+	// Seeds names whose case differs, plus cases with no name and an empty
+	// one, which must come last in either direction, oldest submitted first.
+	private async Task SeedNamedAsync(Func<string?, (string? Organisation, string? Assignee)> names)
+	{
+		foreach (var (orgId, name, minutesAgo) in new (string, string?, int)[]
+		{
+			("beta", "beta", 0),
+			("none-old", null, 30),
+			("gamma", "Gamma", 0),
+			("empty", "", 20),
+			("alpha", "ALPHA", 0),
+			("none-new", null, 10),
+		})
+		{
+			var (organisation, assignee) = names(name);
+			await SeedAsync(orgId, submittedMinutesAgo: minutesAgo, organisationName: organisation, assigneeName: assignee);
+		}
+	}
+
+	[Theory]
+	[InlineData("name", null, false)]
+	[InlineData("name", false, false)]
+	[InlineData("name", true, true)]
+	[InlineData("assignee", null, false)]
+	[InlineData("assignee", true, true)]
+	public async Task QueryAsync_text_sort_ignores_case_and_puts_missing_values_last(
+		string token, bool? descending, bool expectDescending)
+	{
+		var ct = TestContext.Current.CancellationToken;
+		await SeedNamedAsync(name => token == "name" ? (name, null) : (null, name));
+
+		var page = await _persistence.QueryAsync(new CaseQuery(Sort: token, SortDescending: descending), ct);
+
+		using var scope = new AssertionScope();
+		OrgOrder(page).Should().Equal(expectDescending ? s_expectedTextDescending : s_expectedTextAscending);
+		// The computed sort fields were $unset, so every case deserialised.
+		page.TotalCount.Should().Be(6);
+	}
+
+	[Theory]
+	[InlineData("name", null)]
+	[InlineData("name", true)]
+	[InlineData("assignee", null)]
+	[InlineData("assignee", true)]
+	public async Task QueryAsync_text_sort_lists_tied_cases_oldest_submitted_first(string token, bool? descending)
+	{
+		var ct = TestContext.Current.CancellationToken;
+		// Same name in different case, so the key ties and only the
+		// submission time separates them.
+		var (newOrganisation, newAssignee) = token == "name" ? ("Acme", (string?)null) : (null, "Acme");
+		var (oldOrganisation, oldAssignee) = token == "name" ? ("acme", (string?)null) : (null, "acme");
+		await SeedAsync("new", submittedMinutesAgo: 0, organisationName: newOrganisation, assigneeName: newAssignee);
+		await SeedAsync("old", submittedMinutesAgo: 60, organisationName: oldOrganisation, assigneeName: oldAssignee);
+
+		var page = await _persistence.QueryAsync(new CaseQuery(Sort: token, SortDescending: descending), ct);
+
+		OrgOrder(page).Should().Equal(s_expectedOldestOfTheTiedFirst);
+	}
+
+	[Theory]
+	[InlineData("name", false)]
+	[InlineData("name", true)]
+	[InlineData("status", false)]
+	[InlineData("status", true)]
+	[InlineData("assignee", false)]
+	[InlineData("assignee", true)]
+	public async Task QueryAsync_lists_tied_cases_newest_submitted_first_only_when_listing_concluded_cases(
+		string token, bool descending)
+	{
+		var ct = TestContext.Current.CancellationToken;
+		foreach (var isTerminal in new[] { true, false })
+		{
+			await SeedAsync("middle", submittedMinutesAgo: 30, isTerminal: isTerminal);
+			await SeedAsync("newer", submittedMinutesAgo: 0, isTerminal: isTerminal);
+			await SeedAsync("older", submittedMinutesAgo: 60, isTerminal: isTerminal);
+		}
+
+		var concluded = await _persistence.QueryAsync(
+			new CaseQuery(Sort: token, SortDescending: descending, IsTerminal: true), ct);
+		var open = await _persistence.QueryAsync(
+			new CaseQuery(Sort: token, SortDescending: descending, IsTerminal: false), ct);
+
+		using var scope = new AssertionScope();
+		OrgOrder(concluded).Should().Equal(s_expectedNewestSubmittedFirstOfThree);
+		OrgOrder(open).Should().Equal(s_expectedOldestSubmittedFirst);
+	}
+
+	[Fact]
+	public async Task QueryAsync_sort_name_ignores_the_assignee()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		await SeedAsync("b", organisationName: "B", assigneeName: "A");
+		await SeedAsync("a", organisationName: "A", assigneeName: "B");
+
+		var page = await _persistence.QueryAsync(new CaseQuery(Sort: "name"), ct);
+
+		OrgOrder(page).Should().Equal(s_expectedFirstPage);
+	}
+
+	[Theory]
+	[InlineData(null, false)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	public async Task QueryAsync_sort_date_orders_by_submitted_at(bool? descending, bool expectOldestFirst)
+	{
+		var ct = TestContext.Current.CancellationToken;
+		await SeedAsync("middle", submittedMinutesAgo: 30);
+		await SeedAsync("newer", submittedMinutesAgo: 0);
+		await SeedAsync("older", submittedMinutesAgo: 60);
+
+		var page = await _persistence.QueryAsync(new CaseQuery(Sort: "date", SortDescending: descending), ct);
+
+		using var scope = new AssertionScope();
+		OrgOrder(page).Should().Equal(expectOldestFirst ? s_expectedOldestSubmittedFirst : s_expectedNewestSubmittedFirstOfThree);
+		page.Items.Should().OnlyContain(item => item.Timeline.Count == 0);
+	}
+
+	[Fact]
+	public async Task QueryAsync_sort_name_paginates_and_reports_full_total()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		await SeedAsync("c", organisationName: "c");
+		await SeedAsync("e", organisationName: "e");
+		await SeedAsync("a", organisationName: "a");
+		await SeedAsync("d", organisationName: "d");
+		await SeedAsync("b", organisationName: "b");
+
+		var page1 = await _persistence.QueryAsync(new CaseQuery(Sort: "name", Page: 1, PageSize: 2), ct);
+		var page2 = await _persistence.QueryAsync(new CaseQuery(Sort: "name", Page: 2, PageSize: 2), ct);
+		var page3 = await _persistence.QueryAsync(new CaseQuery(Sort: "name", Page: 3, PageSize: 2), ct);
+
+		using var scope = new AssertionScope();
+		OrgOrder(page1).Should().Equal(s_expectedFirstPage);
+		OrgOrder(page2).Should().Equal(s_expectedSecondPage);
+		OrgOrder(page3).Should().Equal(s_expectedThirdPage);
+		page3.Should().BeEquivalentTo(new { TotalCount = 5L, Page = 3, PageSize = 2 });
+	}
+
 	[Fact]
 	public async Task QueryAsync_sort_status_orders_by_workflow_rank()
 	{
@@ -443,8 +597,9 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 	public async Task QueryAsync_sort_status_descending_reverses_rank_with_submitted_tiebreak()
 	{
 		var ct = TestContext.Current.CancellationToken;
-		// Two items share the 'submitted' rank so the submittedAt-desc tiebreak
-		// is exercised end-to-end, not just at the BSON level.
+		// Two items share the 'submitted' rank so the oldest-submitted tiebreak
+		// is exercised end-to-end, not just at the BSON level: descending
+		// reverses the rank but not the tiebreak.
 		await SeedAsync("q", stateId: "queried");
 		await SeedAsync("a", stateId: "assessment-in-progress");
 		await SeedAsync("s-old", stateId: "submitted", submittedMinutesAgo: 60);
@@ -456,7 +611,7 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 		);
 
 		// Descending workflow rank: queried(4), assessment-in-progress(2), then
-		// the two submitted(0) items broken newest-first by the tiebreak.
+		// the two submitted(0) items broken oldest-first by the tiebreak.
 		OrgOrder(page).Should().Equal(s_expectedStatusRankDescending);
 	}
 
@@ -465,7 +620,7 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 	{
 		var ct = TestContext.Current.CancellationToken;
 		// Five items, page size 2, all sharing a status rank so the
-		// newest-submitted tiebreak fixes the order: exercises the aggregation
+		// oldest-submitted tiebreak fixes the order: exercises the aggregation
 		// $sort → $unset → $skip → $limit across more than one page and checks
 		// TotalCount reflects the full filtered count, not the page size — so a
 		// swapped $sort/$limit order or off-by-one $skip cannot stay green.
@@ -489,9 +644,9 @@ public sealed class CasePersistenceMongoIntegrationTests : IAsyncDisposable, IDi
 		);
 
 		using var scope = new AssertionScope();
-		OrgOrder(page1).Should().Equal(s_expectedFirstPage);
-		OrgOrder(page2).Should().Equal(s_expectedSecondPage);
-		OrgOrder(page3).Should().Equal(s_expectedThirdPage);
+		OrgOrder(page1).Should().Equal(s_expectedOldestFirstFirstPage);
+		OrgOrder(page2).Should().Equal(s_expectedOldestFirstSecondPage);
+		OrgOrder(page3).Should().Equal(s_expectedOldestFirstThirdPage);
 		page1.Should().BeEquivalentTo(new { TotalCount = 5L, PageSize = 2 });
 		page2.Should().BeEquivalentTo(new { TotalCount = 5L, Page = 2 });
 	}

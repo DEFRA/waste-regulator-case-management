@@ -132,44 +132,10 @@ public class CaseSortTests
 		CaseSort.BuildStages(token, descendingOverride: null, s_rank).Should().BeNull();
 	}
 
-	[Fact]
-	public void BuildStages_dateSubmitted_defaults_to_descending()
-	{
-		var stages = CaseSort.BuildStages("dateSubmitted", descendingOverride: null, s_rank);
-
-		Assert.NotNull(stages);
-		using var scope = new AssertionScope();
-		Assert.NotNull(stages.Value.AddFields);
-		stages.Value.AddFields.Contains(CaseSort.DateSubmittedSortField).Should().BeTrue();
-		stages.Value.Sort[CaseSort.DateSubmittedSortField].AsInt32.Should().Be(-1);
-	}
-
-	[Fact]
-	public void BuildStages_dateSubmitted_ascending_honours_dir()
-	{
-		var stages = CaseSort.BuildStages("dateSubmitted", descendingOverride: false, s_rank);
-
-		Assert.NotNull(stages);
-		stages.Value.Sort[CaseSort.DateSubmittedSortField].AsInt32.Should().Be(1);
-	}
-
-	[Fact]
-	public void BuildStages_dateSubmitted_parses_display_date_with_submittedAt_fallback()
-	{
-		var stages = CaseSort.BuildStages("dateSubmitted", descendingOverride: null, s_rank);
-
-		Assert.NotNull(stages);
-		var convert = stages.Value.AddFields![CaseSort.DateSubmittedSortField]["$convert"].AsBsonDocument;
-		using var scope = new AssertionScope();
-		convert["input"].AsString.Should().Be("$displayData.dateSubmitted.value");
-		convert["to"].AsString.Should().Be("date");
-		convert["onError"].AsString.Should().Be("$submittedAt");
-		convert["onNull"].AsString.Should().Be("$submittedAt");
-	}
-
 	[Theory]
 	[InlineData("Status", CaseSort.RankField)]
-	[InlineData("dateSubmitted", CaseSort.DateSubmittedSortField)]
+	[InlineData(" NAME ", CaseSort.TextKeyField)]
+	[InlineData("Assignee", CaseSort.TextKeyField)]
 	public void BuildStages_normalises_token_casing_and_whitespace(string token, string expectedComputedField)
 	{
 		// Trimmed + lower-cased before matching, and — crucially — resolves to
@@ -210,17 +176,219 @@ public class CaseSortTests
 		branches[2]["then"].AsInt32.Should().Be(2);
 		// Unknown states fall to the far end.
 		switchDoc["default"].AsInt32.Should().Be(int.MaxValue);
-		sort[CaseSort.RankField].AsInt32.Should().Be(1);
+		// Workflow order, then the oldest-submitted tiebreak.
+		sort.Should().Equal(new BsonDocument
+		{
+			{ CaseSort.RankField, 1 },
+			{ "submittedAt", 1 },
+			{ "_id", 1 }
+		});
 	}
 
 	[Fact]
-	public void BuildStages_status_descending_flips_rank_direction()
+	public void BuildStages_status_descending_flips_only_the_rank()
 	{
 		var stages = CaseSort.BuildStages("status", descendingOverride: true, s_rank);
 
-		Assert.NotNull(stages);
-		var (_, sort) = stages.Value;
-		sort[CaseSort.RankField].AsInt32.Should().Be(-1);
+		var (_, sort) = stages!.Value;
+		sort.Should().Equal(new BsonDocument
+		{
+			{ CaseSort.RankField, -1 },
+			{ "submittedAt", 1 },
+			{ "_id", 1 }
+		});
 	}
 
+	[Theory]
+	[InlineData("name", null)]
+	[InlineData("name", false)]
+	[InlineData("name", true)]
+	[InlineData("status", null)]
+	[InlineData("status", false)]
+	[InlineData("status", true)]
+	[InlineData("assignee", null)]
+	[InlineData("assignee", false)]
+	[InlineData("assignee", true)]
+	public void BuildStages_breaks_ties_oldest_submitted_first_whatever_the_direction(string token, bool? descendingOverride)
+	{
+		var stages = CaseSort.BuildStages(token, descendingOverride, s_rank);
+
+		var (_, sort) = stages!.Value;
+		// The tiebreak is the last two keys, after the main sort.
+		sort.Elements.TakeLast(2).Should().Equal(
+			new BsonElement("submittedAt", 1),
+			new BsonElement("_id", 1));
+	}
+
+	[Theory]
+	[InlineData("name", false)]
+	[InlineData("name", true)]
+	[InlineData("status", false)]
+	[InlineData("status", true)]
+	[InlineData("assignee", false)]
+	[InlineData("assignee", true)]
+	public void BuildStages_newest_ties_first_flips_only_the_submitted_tiebreak(string token, bool descending)
+	{
+		var oldestFirst = CaseSort.BuildStages(token, descending, s_rank)!.Value;
+
+		var newestFirst = CaseSort.BuildStages(token, descending, s_rank, newestTiesFirst: true)!.Value;
+
+		using var scope = new AssertionScope();
+		newestFirst.AddFields.Should().Equal(oldestFirst.AddFields);
+		newestFirst.Sort.Should().Equal(new BsonDocument(oldestFirst.Sort) { ["submittedAt"] = -1 });
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void BuildStages_newest_ties_first_leaves_the_date_sort_alone(bool? descendingOverride)
+	{
+		var stages = CaseSort.BuildStages("date", descendingOverride, s_rank, newestTiesFirst: true);
+
+		stages.Should().Be(CaseSort.BuildStages("date", descendingOverride, s_rank));
+	}
+
+	private static BsonDocument TextKeyFields(string keyPath, string path, string keyField, string missingField)
+	{
+		var key = new BsonDocument("$ifNull", new BsonArray
+		{
+			"$" + keyPath,
+			new BsonDocument("$toLower", "$" + path)
+		});
+		return new BsonDocument
+		{
+			{
+				missingField,
+				new BsonDocument("$cond", new BsonArray
+				{
+					new BsonDocument("$eq", new BsonArray { key, "" }),
+					1,
+					0
+				})
+			},
+			{ keyField, key }
+		};
+	}
+
+	[Fact]
+	public void BuildStages_name_flags_missing_values_and_prefers_the_stored_key()
+	{
+		var stages = CaseSort.BuildStages("name", descendingOverride: null, s_rank);
+
+		var (addFields, sort) = stages!.Value;
+		using var scope = new AssertionScope();
+		addFields.Should().Equal(TextKeyFields(
+			CaseSort.OrganisationNameKeyPath, CaseSort.OrganisationNamePath, CaseSort.TextKeyField, CaseSort.MissingField));
+		// Missing values sort last whatever the direction, then A to Z, then
+		// the oldest-submitted tiebreak.
+		sort.Should().Equal(new BsonDocument
+		{
+			{ CaseSort.MissingField, 1 },
+			{ CaseSort.TextKeyField, 1 },
+			{ "submittedAt", 1 },
+			{ "_id", 1 }
+		});
+	}
+
+	[Theory]
+	[InlineData(null, 1)]
+	[InlineData(false, 1)]
+	[InlineData(true, -1)]
+	public void BuildStages_assignee_breaks_ties_by_closed_by_name_in_the_same_direction(
+		bool? descendingOverride, int expectedDirection)
+	{
+		var stages = CaseSort.BuildStages("assignee", descendingOverride, s_rank);
+
+		var (addFields, sort) = stages!.Value;
+		using var scope = new AssertionScope();
+		addFields.Should().Equal(
+			TextKeyFields(CaseSort.AssigneeNameKeyPath, CaseSort.AssigneeNamePath, CaseSort.TextKeyField, CaseSort.MissingField)
+				.AddRange(TextKeyFields(
+					CaseSort.ClosedByNameKeyPath, CaseSort.ClosedByNamePath, CaseSort.TieKeyField, CaseSort.TieMissingField)));
+		sort.Should().Equal(new BsonDocument
+		{
+			{ CaseSort.MissingField, 1 },
+			{ CaseSort.TextKeyField, expectedDirection },
+			{ CaseSort.TieMissingField, 1 },
+			{ CaseSort.TieKeyField, expectedDirection },
+			{ "submittedAt", 1 },
+			{ "_id", 1 }
+		});
+	}
+
+	[Fact]
+	public void BuildStages_text_sort_descending_flips_only_the_key()
+	{
+		var stages = CaseSort.BuildStages("name", descendingOverride: true, s_rank);
+
+		var (_, sort) = stages!.Value;
+		sort.Should().Equal(new BsonDocument
+		{
+			{ CaseSort.MissingField, 1 },
+			{ CaseSort.TextKeyField, -1 },
+			{ "submittedAt", 1 },
+			{ "_id", 1 }
+		});
+	}
+
+	[Theory]
+	[InlineData(null, -1)]
+	[InlineData(true, -1)]
+	[InlineData(false, 1)]
+	public void BuildStages_date_sorts_on_submitted_at_newest_first_by_default(bool? descendingOverride, int expectedDirection)
+	{
+		var stages = CaseSort.BuildStages("date", descendingOverride, s_rank);
+
+		var (addFields, sort) = stages!.Value;
+		using var scope = new AssertionScope();
+		addFields.Should().BeNull();
+		sort.Should().Equal(new BsonDocument
+		{
+			{ "submittedAt", expectedDirection },
+			{ "_id", 1 }
+		});
+	}
+
+	[Fact]
+	public void ComputedFields_lists_every_field_a_sort_adds()
+	{
+		var added = CaseSort.Tokens
+			.Select(token => CaseSort.BuildStages(token, descendingOverride: null, s_rank)!.Value.AddFields)
+			.OfType<BsonDocument>()
+			.SelectMany(addFields => addFields.Names)
+			.Distinct();
+
+		CaseSort.ComputedFields.Should().BeEquivalentTo(added);
+	}
+
+	[Theory]
+	[InlineData(null, true)]
+	[InlineData("", true)]
+	[InlineData("   ", true)]
+	[InlineData("name", true)]
+	[InlineData(" DATE ", true)]
+	[InlineData("Status", true)]
+	[InlineData("assignee", true)]
+	[InlineData("submitted", false)]
+	[InlineData("submittedAt", false)]
+	[InlineData("dateSubmitted", false)]
+	[InlineData("nonsense", false)]
+	public void IsValidToken_accepts_only_blank_or_a_known_sort(string? token, bool expected)
+	{
+		CaseSort.IsValidToken(token).Should().Be(expected);
+	}
+
+	[Theory]
+	[InlineData(null, true)]
+	[InlineData("  ", true)]
+	[InlineData("asc", true)]
+	[InlineData(" DESC ", true)]
+	[InlineData("ascending", false)]
+	[InlineData("descending", false)]
+	[InlineData("sideways", false)]
+	public void IsValidDirection_accepts_only_blank_asc_or_desc(string? dir, bool expected)
+	{
+		CaseSort.IsValidDirection(dir).Should().Be(expected);
+	}
 }

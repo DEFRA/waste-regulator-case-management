@@ -34,13 +34,12 @@ internal sealed class CaseSearchRequest
 
 	[FromQuery(Name = "sort")]
 	[Description(
-		"`dateSubmitted` orders by `displayData.dateSubmitted`, newest first by default; "
-			+ "cases without that field fall back to case `submittedAt`."
+		"`date` orders by when the cases were submitted. It is the only order search supports, and the default."
 	)]
 	public string? Sort { get; init; }
 
 	[FromQuery(Name = "dir")]
-	[Description("`asc` or `desc`, the direction of `sort`.")]
+	[Description("`asc` or `desc`, the direction of `sort`. Defaults to `desc`, newest submitted first.")]
 	public string? Dir { get; init; }
 
 	[FromQuery(Name = "page")]

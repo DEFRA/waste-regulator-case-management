@@ -39,9 +39,9 @@ are mounted by `MapCaseFrameworkEndpoints()`:
 | Method | Route | Description |
 | --- | --- | --- |
 | `POST` | `/cases` | Submit a new case. Body: `{ "caseType", "sourceSystemId", "completionEvent", "nation", "orgId", "producerType"?, "displayData"? }` — see below. The `caseType` must be a case type in `caseModuleConfig`; the server stamps the case with the type's `InitialState`, the caller's CDP client id and a server-side timestamp. Returns `201 Created` with `Location: /cases/{id}`; a `sourceSystemId` that already has a case of that `caseType` returns that case with `200 OK` and `X-Idempotent-Replay: true`. |
-| `GET` | `/cases/search` | Search the caller's nation by organisation name or organisation ID. `search` is required and matched partially, ignoring case, against `displayData.organisationName` and `displayData.organisationReference`. Optional filters: `caseType` (repeatable), `producerType` (repeatable), `relevantYear` (obligation year from display data). Optional ordering: `sort=dateSubmitted` (default when omitted) and `dir=asc` or `dir=desc` (default `desc`, matching CSoC `DateSubmitted` search). Sort uses `displayData.dateSubmitted`, falling back to case `submittedAt` when absent. Nation comes from the caller's `user:nation` claim. Returns cases in any state, including the reopen states, each with the actions its state allows (`availableActions`). Same paged envelope as `GET /cases`. |
+| `GET` | `/cases/search` | Search the caller's nation by organisation name or organisation ID. `search` is required and matched partially, ignoring case, against `displayData.organisationName` and `displayData.organisationReference`. Optional filters: `caseType` (repeatable), `producerType` (repeatable), `relevantYear` (obligation year from display data). Optional ordering: `sort=date` (the default, and the only order search supports) sorts by `submittedAt`, with `dir=asc` or `dir=desc` (default `desc`). Nation comes from the caller's `user:nation` claim. Returns cases in any state, including the reopen states, each with the actions its state allows (`availableActions`). Same paged envelope as `GET /cases`. |
 | `GET` | `/cases/{id}` | Fetch a single case by id, projected with the actions its current state allows (`availableActions`). They do not depend on the caller: only the case's assignee can apply them. |
-| `GET` | `/cases` | List persisted cases (with the same projection), newest first, with filter / search / pagination per RA-93. Query string parameters: `caseType` (repeatable), `stateId` (repeatable), `search` (matched against the start of the case id), `page` (1-based, default 1), `pageSize` (default 20, capped at 100). Returns a paged envelope: `{ items, totalCount, page, pageSize }`. |
+| `GET` | `/cases` | List persisted cases (with the same projection), newest first, with filter / search / pagination per RA-93. Query string parameters: `caseType` (repeatable), `stateId` (repeatable), `search` (matched against the start of the case id), `sort` and `dir` (see [Sorting the list](#sorting-the-list)), `page` (1-based, default 1), `pageSize` (default 20, capped at 100). Returns a paged envelope: `{ items, totalCount, page, pageSize }`. |
 | `POST` | `/cases/{id}/actions/{actionId}` | Invoke a named action declared by the type's transitions, with an optional body `{ "decision": { field: string }, "actorName", "actorEmail" }` (see below). `409` if the case is in a terminal state, or is not assigned to the caller (title `Not assigned to caller`); `400` for unknown actions, transitions whose from-state does not match, and a decision missing a field the transition requires. |
 | `POST` | `/cases/{id}/reopen` | Reopen a closed case through its case type's reopen workflow, with a body `{ "reason", "actorName", "actorEmail" }`. See [Reopening a case](#reopening-a-case). |
 
@@ -160,8 +160,8 @@ for example `CSoC.json`:
   "initialStateId": "SUBMITTED",
   "states": [
     { "id": "SUBMITTED", "displayName": "Submitted" },
-    { "id": "ACCEPTED", "displayName": "Accepted", "isTerminal": true },
-    { "id": "CANCELLED", "displayName": "Cancelled", "isTerminal": true }
+    { "id": "CANCELLED", "displayName": "Cancelled", "isTerminal": true },
+    { "id": "ACCEPTED", "displayName": "Accepted", "isTerminal": true }
   ],
   "transitions": [
     { "actionId": "accept", "displayName": "Accept", "fromStateId": "SUBMITTED", "toStateId": "ACCEPTED" },
@@ -190,8 +190,9 @@ Every file in the folder is embedded in the assembly and written to
 `caseModuleConfig` at startup, replacing the stored copy, so a deployment
 carries its case types with it. Startup fails if the initial state or a
 transition names a state the file does not declare: the initial state and
-the main transitions use the main `states`. Change
-`templateVersion` whenever a change would render existing cases
+the main transitions use the main `states`. The order of the states is the
+order `sort=status` lists cases in (see [Sorting the list](#sorting-the-list)).
+Change `templateVersion` whenever a change would render existing cases
 inconsistently (see below).
 
 ## Reopen workflow
@@ -436,11 +437,43 @@ filters:
   the caller) and `assignedTo=nobody` when it has been unassigned. A case
   closed after being reopened, in `CANCELLED_AFTER_REOPEN` or
   `CLOSED_NO_CHANGE`, is returned by `isTerminal=true`.
-- `sort=status` (with `dir=asc` or `desc`) orders cases by their case
-  type's main states and then its reopen states, each in declared order.
-  For CSoC: `SUBMITTED`, `ACCEPTED`, `CANCELLED`, `REOPENED`,
-  `CANCELLED_AFTER_REOPEN`, `CLOSED_NO_CHANGE`.
 - A reopened case's `availableActions` are the reopen workflow's actions.
+
+### Sorting the list
+
+`GET /cases` is newest submitted first unless `sort` says otherwise:
+
+| `sort` | Orders by | Default `dir` |
+| --- | --- | --- |
+| `name` | `displayData.organisationName.value`, ignoring case and accents | `asc` |
+| `date` | `submittedAt` | `desc` |
+| `status` | the case type's main states and then its reopen states, each in the order the case type declares them | `asc` |
+| `assignee` | `assignedToName`, ignoring case and accents | `asc` |
+
+`dir` is `asc` or `desc`. Both parameters ignore case and surrounding spaces.
+Any other value is rejected with `400 Bad Request` naming the accepted values.
+Under `name` and `assignee`, cases with no value (missing or empty) come last
+in either direction. Under every sort but `date`, ties are broken by
+`submittedAt`, then by id, whatever `dir` is: newest first when listing only
+concluded cases (`isTerminal=true`), otherwise oldest first. Ties under `date`
+are broken by id. Either way paging is stable.
+
+For CSoC, `status` ascending is `SUBMITTED` (shown to regulators as Pending),
+`CANCELLED`, `ACCEPTED`, `REOPENED`, `CANCELLED_AFTER_REOPEN`,
+`CLOSED_NO_CHANGE`, and descending is the reverse.
+
+Closing a case unassigns it, so `assignee` breaks ties by `closedByName` before
+submission time. It ignores case and accents and follows `dir`, with cases that
+have no `closedByName` last in either direction. Cases with no assignee therefore
+list the closed ones by who closed them, then the open ones.
+
+`name` sorts on `organisationNameSortKey`, and `assignee` on
+`assignedToNameSortKey` then `closedByNameSortKey`. These keys are worked out
+from the names each time a case is written. They are stored only in the `cases`
+collection: API responses and audit events leave them out. At startup
+`CaseSortKeyBackfill` adds them to cases written before they existed. Until then
+those cases sort on the lower-cased name, which ignores case for unaccented
+letters only.
 
 ### Endpoints
 
