@@ -310,6 +310,54 @@ public class CaseSearchEndpointsTests
 		byId.Items.Should().ContainSingle().Which.Id.Should().Be(listed.Id);
 	}
 
+	[Fact]
+	public async Task Search_returns_a_reopened_CSoC_case_with_the_actions_its_state_allows()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = new CaseEndpointsTestFactory(_fixture);
+		using var client = factory.CreateClient();
+		var caseId = await CaseEndpointsTestBase.ReopenedCSoCCaseAsync(client, cancellationToken, "Reopened Search Ltd");
+
+		var body = TestAsserts.NotNull(
+			await client.GetFromJsonAsync<CaseListResponse>("/cases/search?search=reopened%20search", cancellationToken));
+
+		body.Items.Should().ContainSingle().Which.Should().BeEquivalentTo(
+			new
+			{
+				Id = caseId,
+				StateId = "REOPENED",
+				IsTerminal = false,
+				AvailableActions = new[]
+				{
+					new { ActionId = "cancel", DisplayName = "Cancel" },
+					new { ActionId = "close-no-change", DisplayName = "Close with no change" },
+				},
+			},
+			options => options.WithStrictOrdering());
+	}
+
+	[Theory]
+	[InlineData("cancel", "CANCELLED_AFTER_REOPEN")]
+	[InlineData("close-no-change", "CLOSED_NO_CHANGE")]
+	public async Task Search_returns_a_CSoC_case_closed_after_reopening_as_terminal_with_no_actions(string actionId, string closedState)
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		await using var factory = new CaseEndpointsTestFactory(_fixture);
+		using var client = factory.CreateClient();
+		var caseId = await CaseEndpointsTestBase.ClosedAfterReopenCSoCCaseAsync(client, actionId, cancellationToken, "Closed Again Search Ltd");
+
+		var body = TestAsserts.NotNull(
+			await client.GetFromJsonAsync<CaseListResponse>("/cases/search?search=CLOSED%20AGAIN", cancellationToken));
+
+		body.Items.Should().ContainSingle().Which.Should().BeEquivalentTo(new
+		{
+			Id = caseId,
+			StateId = closedState,
+			IsTerminal = true,
+			AvailableActions = Array.Empty<object>(),
+		});
+	}
+
 	private static Case SearchableCase(
 		string organisationName,
 		string organisationReference,
