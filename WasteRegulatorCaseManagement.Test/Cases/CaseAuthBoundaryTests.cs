@@ -35,8 +35,8 @@ public class CaseAuthBoundaryTests
 	// live here, driven through the task-complete endpoint. RA-410 removed
 	// that endpoint along with the rest of the task framework; the
 	// missing-actor-identity boundary itself is unit-tested in
-	// CaseServiceTests and HTTP-tested in CaseEndpointsTests /
-	// CaseEngineEndpointsTests against the endpoints that remain.
+	// CaseServiceTests and HTTP-tested in the Case*EndpointsTests
+	// classes against the endpoints that remain.
 
 	// ---------------- (2) Assign / Unassign — RA-323: any caseworker ----------------
 
@@ -118,7 +118,8 @@ public class CaseAuthBoundaryTests
 	}
 
 	// Coverage for "RBAC lives in the frontend now" (no ownership gate on
-	// GetById/list) lives in CaseEndpointsTests — this class stays
+	// GetById/list) lives in CaseGetByIdEndpointsTests and
+	// CaseListEndpointsTests — this class stays
 	// scoped to the RA-323 assign/unassign permission model boundary above.
 
 	// ---------------------------- Helpers ----------------------------
