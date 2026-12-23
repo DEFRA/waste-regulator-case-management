@@ -98,11 +98,11 @@ internal static class TestCaseType
 			states ?? [new CaseState("removed", "Removed", IsTerminal: true, PublishesCompletionEvent: false)],
 			moves ??
 			[
-				new CaseSourceSystemMove("Accepted", ["submitted"], "accepted"),
-				new CaseSourceSystemMove("Cancelled", ["submitted"], "cancelled"),
-				new CaseSourceSystemMove("Cancelled", ["accepted", "reopened", "closed-no-change"], "cancelled-after-reopen"),
+				new CaseSourceSystemMove("accepted", ["submitted"], "accepted"),
+				new CaseSourceSystemMove("cancelled", ["submitted"], "cancelled"),
+				new CaseSourceSystemMove("cancelled", ["accepted", "reopened", "closed-no-change"], "cancelled-after-reopen"),
 				new CaseSourceSystemMove(
-					"Removed",
+					"removed",
 					["submitted", "accepted", "cancelled", "reopened", "cancelled-after-reopen", "closed-no-change"],
 					"removed"),
 			]);

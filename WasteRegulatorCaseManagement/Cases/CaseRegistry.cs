@@ -48,7 +48,7 @@ public sealed class CaseRegistry
 		if (type.SourceSystem is { } workflow && LeavesOutAField(workflow))
 		{
 			throw new InvalidCaseModuleConfigException(
-				$"Case type '{type.CaseType}' has a source system workflow without 'states' or 'moves', or a move without 'status', 'fromStateIds' or 'toStateId'.");
+				$"Case type '{type.CaseType}' has a source system workflow without 'states' or 'moves', or a move without 'submissionState', 'fromStateIds' or 'toStateId'.");
 		}
 
 		var declaredStates = type.AllStates().Concat(type.SourceSystem?.States ?? []).ToList();
@@ -86,10 +86,11 @@ public sealed class CaseRegistry
 	private static bool LeavesOutAField(CaseSourceSystemWorkflow workflow) =>
 		workflow is { States: null } or { Moves: null }
 		|| workflow.Moves.Any(move =>
-			string.IsNullOrWhiteSpace(move.Status) || move.FromStateIds is null || move.ToStateId is null);
+			string.IsNullOrWhiteSpace(move.SubmissionState) || move.FromStateIds is null || move.ToStateId is null);
 
 	// The source system can move a case between any declared states, but a
-	// status must lead to one state only from each state.
+	// submission state must lead to one state only from each state. It is sent by
+	// the caller and matched exactly, so it must be spelled as declared.
 	private static void ValidateSourceSystem(
 		CaseModuleConfig type,
 		CaseSourceSystemWorkflow sourceSystem,
@@ -97,21 +98,27 @@ public sealed class CaseRegistry
 	)
 	{
 		var stateIds = declaredStates.Select(s => s.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-		var seen = new HashSet<(string Status, string FromStateId)>();
+		var seen = new HashSet<(string SubmissionState, string FromStateId)>();
 		foreach (var move in sourceSystem.Moves)
 		{
+			if (!declaredStates.Any(s => string.Equals(s.Id, move.SubmissionState, StringComparison.Ordinal)))
+			{
+				throw new InvalidCaseModuleConfigException(
+					$"Case type '{type.CaseType}' has a source system move for undeclared submission state '{move.SubmissionState}'.");
+			}
+
 			var undeclared = move.FromStateIds.Append(move.ToStateId).FirstOrDefault(id => !stateIds.Contains(id));
 			if (undeclared is not null)
 			{
 				throw new InvalidCaseModuleConfigException(
-					$"Case type '{type.CaseType}' source system status '{move.Status}' uses undeclared state '{undeclared}'.");
+					$"Case type '{type.CaseType}' submission state '{move.SubmissionState}' uses undeclared state '{undeclared}'.");
 			}
 
-			var repeated = move.FromStateIds.FirstOrDefault(id => !seen.Add((move.Status, id.ToUpperInvariant())));
+			var repeated = move.FromStateIds.FirstOrDefault(id => !seen.Add((move.SubmissionState, id.ToUpperInvariant())));
 			if (repeated is not null)
 			{
 				throw new InvalidCaseModuleConfigException(
-					$"Case type '{type.CaseType}' source system status '{move.Status}' has more than one move from state '{repeated}'.");
+					$"Case type '{type.CaseType}' submission state '{move.SubmissionState}' has more than one move from state '{repeated}'.");
 			}
 		}
 	}

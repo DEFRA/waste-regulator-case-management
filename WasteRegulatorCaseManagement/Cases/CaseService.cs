@@ -69,6 +69,21 @@ public interface ICaseService
 	);
 
 	/// <summary>
+	/// Move the case of a submission that changed in the source system, as
+	/// the live <paramref name="type"/>'s source system workflow says. The
+	/// case need not be assigned and no completion event is written, because
+	/// the source system already knows. A change the workflow has no move for
+	/// from the case's state, such as a repeated or late one, returns the case
+	/// unchanged as an idempotent replay.
+	/// </summary>
+	Task<CaseActionResult> ApplySourceChangeAsync(
+		CaseModuleConfig type,
+		CaseSourceChange change,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken = default
+	);
+
+	/// <summary>
 	/// Assign (or re-assign) a case to <paramref name="assigneeId"/>,
 	/// snapshotting <paramref name="assigneeName"/> alongside the id so list
 	/// views do not need a separate user lookup. RA-323: every caseworker
@@ -148,6 +163,8 @@ public sealed record CaseEngineProjection(
 public sealed class CaseService : ICaseService
 {
 	private const string SourceKey = "source";
+	private const string PreviousAssigneeIdKey = "previousAssigneeId";
+	private const string PreviousAssigneeNameKey = "previousAssigneeName";
 	private const string ActorNameLabel = "Actor name";
 	private readonly CaseRegistry _registry;
 	private readonly ICasePersistence _persistence;
@@ -517,8 +534,8 @@ public sealed class CaseService : ICaseService
 			caseRecord.ClosedById = ResolveActorUserId(user);
 			caseRecord.ClosedByName = actorName ?? caseRecord.AssignedToName;
 			caseRecord.ClosedAt = now;
-			details["previousAssigneeId"] = caseRecord.AssignedToId;
-			details["previousAssigneeName"] = caseRecord.AssignedToName;
+			details[PreviousAssigneeIdKey] = caseRecord.AssignedToId;
+			details[PreviousAssigneeNameKey] = caseRecord.AssignedToName;
 			caseRecord.AssignedToId = null;
 			caseRecord.AssignedToName = null;
 			caseRecord.AssignedAt = null;
@@ -626,6 +643,121 @@ public sealed class CaseService : ICaseService
 
 		return CaseActionResult.Success(caseRecord);
 	}
+
+	public async Task<CaseActionResult> ApplySourceChangeAsync(
+		CaseModuleConfig type,
+		CaseSourceChange change,
+		ClaimsPrincipal user,
+		CancellationToken cancellationToken = default
+	)
+	{
+		ArgumentNullException.ThrowIfNull(type);
+		ArgumentNullException.ThrowIfNull(change);
+
+		var caseRecord = await _persistence.FindBySourceSystemIdAsync(
+			type.CaseType,
+			change.SourceSystemId,
+			cancellationToken
+		);
+		if (caseRecord is null)
+		{
+			return CaseActionResult.Failure(
+				CaseActionFailureCode.CaseNotFound,
+				$"No {type.CaseType} case exists for source system id '{change.SourceSystemId}'."
+			);
+		}
+
+		var move = type.SourceSystem?.Moves.FirstOrDefault(m =>
+			string.Equals(m.SubmissionState, change.SubmissionState, StringComparison.Ordinal)
+			&& m.FromStateIds.Contains(caseRecord.StateId, StringComparer.OrdinalIgnoreCase)
+		);
+		if (move is null)
+		{
+			_logger.LogInformation(
+				"Case {CaseId} ({CaseType}) left in {StateId}: its state has no move for the change in the source system",
+				caseRecord.Id,
+				caseRecord.CaseType,
+				caseRecord.StateId
+			);
+			return CaseActionResult.IdempotentReplay(caseRecord);
+		}
+
+		var previousState = caseRecord.StateId;
+		ApplySourceSystemMove(caseRecord, type, move, change, user, _timeProvider.GetUtcNow().UtcDateTime);
+
+		try
+		{
+			await _persistence.ReplaceAsync(caseRecord, null, cancellationToken);
+		}
+		catch (CaseConcurrencyException)
+		{
+			return ConcurrencyConflict(caseRecord.Id);
+		}
+		_logger.LogInformation(
+			"Case {CaseId} ({CaseType}) moved from {FromState} to {ToState} by a change in the source system",
+			caseRecord.Id,
+			caseRecord.CaseType,
+			previousState,
+			caseRecord.StateId
+		);
+
+		return CaseActionResult.Success(caseRecord);
+	}
+
+	private static void ApplySourceSystemMove(
+		Case caseRecord,
+		CaseModuleConfig type,
+		CaseSourceSystemMove move,
+		CaseSourceChange change,
+		ClaimsPrincipal user,
+		DateTime now
+	)
+	{
+		var details = new Dictionary<string, string?>
+		{
+			["fromStateId"] = caseRecord.StateId,
+			["toStateId"] = move.ToStateId,
+			[PreviousAssigneeIdKey] = caseRecord.AssignedToId,
+			[PreviousAssigneeNameKey] = caseRecord.AssignedToName,
+		};
+		if (change.Reason is not null)
+		{
+			details["reason"] = change.Reason;
+		}
+
+		// A state only the source system uses, such as REMOVED, is not a
+		// decision on the submission, so the case keeps its earlier closure.
+		var sourceSystemState = type.SourceSystem?.States.FirstOrDefault(s => IsState(s, move.ToStateId));
+		var toState = sourceSystemState ?? type.AllStates().First(s => IsState(s, move.ToStateId));
+		var changedAt = change.ChangedAt ?? now;
+		if (sourceSystemState is null)
+		{
+			caseRecord.ClosedById = toState.IsTerminal ? change.ChangedById : null;
+			caseRecord.ClosedByName = toState.IsTerminal ? change.ChangedByName : null;
+			caseRecord.ClosedAt = toState.IsTerminal ? changedAt : null;
+			caseRecord.Decision = change.Reason is null
+				? null
+				: new Dictionary<string, string> { ["reason"] = change.Reason };
+		}
+		caseRecord.StateId = toState.Id;
+		caseRecord.IsTerminal = toState.IsTerminal;
+		caseRecord.AssignedToId = null;
+		caseRecord.AssignedToName = null;
+		caseRecord.AssignedAt = null;
+		caseRecord.AssignedBy = null;
+		caseRecord.LastModifiedAt = now;
+		AppendTimelineEntry(
+			caseRecord,
+			"state-changed",
+			"Changed in the source system",
+			change.ChangedById is null ? ServiceActor(user) : new Actor(change.ChangedById, change.ChangedByName),
+			changedAt,
+			details
+		);
+	}
+
+	private static bool IsState(CaseState state, string stateId) =>
+		string.Equals(state.Id, stateId, StringComparison.OrdinalIgnoreCase);
 
 	// The reopen refusals, in the order an action's are checked: the workflow
 	// is declared, the case is closed, it is closed in a state the workflow
@@ -990,8 +1122,8 @@ public sealed class CaseService : ICaseService
 			{
 				["assigneeId"] = target.AssigneeId,
 				["assigneeName"] = target.AssigneeName,
-				["previousAssigneeId"] = previousAssigneeId,
-				["previousAssigneeName"] = previousAssigneeName,
+				[PreviousAssigneeIdKey] = previousAssigneeId,
+				[PreviousAssigneeNameKey] = previousAssigneeName,
 			}
 		);
 		try
@@ -1152,8 +1284,8 @@ public sealed class CaseService : ICaseService
 			now,
 			new()
 			{
-				["previousAssigneeId"] = previousAssigneeId,
-				["previousAssigneeName"] = previousAssigneeName,
+				[PreviousAssigneeIdKey] = previousAssigneeId,
+				[PreviousAssigneeNameKey] = previousAssigneeName,
 			}
 		);
 		try

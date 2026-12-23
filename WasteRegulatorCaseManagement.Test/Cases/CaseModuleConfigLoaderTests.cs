@@ -180,11 +180,11 @@ public sealed class CaseModuleConfigLoaderTests : IAsyncDisposable
 		var expected = new CaseSourceSystemWorkflow(
 			[new CaseState("REMOVED", "Removed", IsTerminal: true, PublishesCompletionEvent: false)],
 			[
-				new CaseSourceSystemMove("Accepted", ["SUBMITTED"], "ACCEPTED"),
-				new CaseSourceSystemMove("Cancelled", ["SUBMITTED"], "CANCELLED"),
-				new CaseSourceSystemMove("Cancelled", ["ACCEPTED", "REOPENED", "CLOSED_NO_CHANGE"], "CANCELLED_AFTER_REOPEN"),
+				new CaseSourceSystemMove("ACCEPTED", ["SUBMITTED"], "ACCEPTED"),
+				new CaseSourceSystemMove("CANCELLED", ["SUBMITTED"], "CANCELLED"),
+				new CaseSourceSystemMove("CANCELLED", ["ACCEPTED", "REOPENED", "CLOSED_NO_CHANGE"], "CANCELLED_AFTER_REOPEN"),
 				new CaseSourceSystemMove(
-					"Removed",
+					"REMOVED",
 					["SUBMITTED", "CANCELLED", "ACCEPTED", "REOPENED", "CANCELLED_AFTER_REOPEN", "CLOSED_NO_CHANGE"],
 					"REMOVED"),
 			]);

@@ -9,7 +9,7 @@ namespace WasteRegulatorCaseManagement.Cases;
 /// changes in the source system.
 /// </summary>
 /// <param name="States">The states only the source system can move a case into.</param>
-/// <param name="Moves">What each source system status does to a case, by the state it is in.</param>
+/// <param name="Moves">What each new submission state does to a case, by the state the case is in.</param>
 [BsonIgnoreExtraElements]
 public sealed record CaseSourceSystemWorkflow(
 	IReadOnlyCollection<CaseState> States,
@@ -17,15 +17,15 @@ public sealed record CaseSourceSystemWorkflow(
 );
 
 /// <summary>
-/// Where a case goes when its submission reaches a status in the source
-/// system. A case in a state no move lists for that status stays where it is.
+/// Where a case goes when its submission reaches a state in the source
+/// system. A case in a state no move lists for it stays where it is.
 /// </summary>
-/// <param name="Status">The submission's status in the source system, such as <c>Accepted</c>.</param>
+/// <param name="SubmissionState">The submission's new state, as one of the case type's own states rather than the source system's status, such as <c>ACCEPTED</c>. The case can move to a different one.</param>
 /// <param name="FromStateIds">The states the case can be in.</param>
 /// <param name="ToStateId">The state the case moves to.</param>
 [BsonIgnoreExtraElements]
 public sealed record CaseSourceSystemMove(
-	string Status,
+	string SubmissionState,
 	IReadOnlyCollection<string> FromStateIds,
 	string ToStateId
 );

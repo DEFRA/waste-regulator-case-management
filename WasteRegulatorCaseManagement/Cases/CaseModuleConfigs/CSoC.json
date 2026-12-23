@@ -30,10 +30,10 @@
       { "id": "REMOVED", "displayName": "Removed", "isTerminal": true, "publishesCompletionEvent": false }
     ],
     "moves": [
-      { "status": "Accepted", "fromStateIds": ["SUBMITTED"], "toStateId": "ACCEPTED" },
-      { "status": "Cancelled", "fromStateIds": ["SUBMITTED"], "toStateId": "CANCELLED" },
-      { "status": "Cancelled", "fromStateIds": ["ACCEPTED", "REOPENED", "CLOSED_NO_CHANGE"], "toStateId": "CANCELLED_AFTER_REOPEN" },
-      { "status": "Removed", "fromStateIds": ["SUBMITTED", "CANCELLED", "ACCEPTED", "REOPENED", "CANCELLED_AFTER_REOPEN", "CLOSED_NO_CHANGE"], "toStateId": "REMOVED" }
+      { "submissionState": "ACCEPTED", "fromStateIds": ["SUBMITTED"], "toStateId": "ACCEPTED" },
+      { "submissionState": "CANCELLED", "fromStateIds": ["SUBMITTED"], "toStateId": "CANCELLED" },
+      { "submissionState": "CANCELLED", "fromStateIds": ["ACCEPTED", "REOPENED", "CLOSED_NO_CHANGE"], "toStateId": "CANCELLED_AFTER_REOPEN" },
+      { "submissionState": "REMOVED", "fromStateIds": ["SUBMITTED", "CANCELLED", "ACCEPTED", "REOPENED", "CANCELLED_AFTER_REOPEN", "CLOSED_NO_CHANGE"], "toStateId": "REMOVED" }
     ]
   }
 }

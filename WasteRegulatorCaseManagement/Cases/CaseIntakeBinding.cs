@@ -104,16 +104,16 @@ internal static class CaseIntakeBinding
 	}
 
 	// Trims an optional field, counts a blank one as missing and checks its length.
-	private static string? NormaliseOptional(ref string? value, string name, int maxLength)
+	internal static string? NormaliseOptional(ref string? value, string name, int maxLength)
 	{
 		value = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 		return value?.Length > maxLength ? $"'{name}' must be {maxLength} characters or fewer." : null;
 	}
 
-	private static string? RequireValue(string? value, string name) =>
+	internal static string? RequireValue(string? value, string name) =>
 		string.IsNullOrWhiteSpace(value) ? $"'{name}' is required and must be a non-empty string." : null;
 
-	private static DateTime AsUtc(DateTime value) =>
+	internal static DateTime AsUtc(DateTime value) =>
 		value.Kind == DateTimeKind.Unspecified
 			? DateTime.SpecifyKind(value, DateTimeKind.Utc)
 			: value.ToUniversalTime();

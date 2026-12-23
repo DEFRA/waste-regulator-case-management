@@ -251,29 +251,43 @@ public class CaseRegistryTests
 	{
 		var registry = new CaseRegistry([]);
 		var invalid = TestCaseType.Reopenable(sourceSystem: TestCaseType.SourceSystemWorkflow(
-			moves: [new CaseSourceSystemMove("Accepted", [fromStateId], toStateId)]));
+			moves: [new CaseSourceSystemMove("accepted", [fromStateId], toStateId)]));
 
 		var load = () => registry.Load([invalid]);
 
 		load.Should().Throw<InvalidCaseModuleConfigException>()
-			.WithMessage($"*source system status 'Accepted' uses undeclared state '{undeclared}'*");
+			.WithMessage($"*submission state 'accepted' uses undeclared state '{undeclared}'*");
+	}
+
+	[Theory]
+	[InlineData("no-such-state")]
+	[InlineData("Accepted")]
+	public void Load_throws_when_a_source_system_move_is_for_a_state_the_type_does_not_declare(string submissionState)
+	{
+		var invalid = TestCaseType.Reopenable(sourceSystem: TestCaseType.SourceSystemWorkflow(
+			moves: [new CaseSourceSystemMove(submissionState, ["submitted"], "accepted")]));
+
+		var act = () => new CaseRegistry([invalid]);
+
+		act.Should().Throw<InvalidCaseModuleConfigException>()
+			.WithMessage($"*has a source system move for undeclared submission state '{submissionState}'*");
 	}
 
 	[Fact]
-	public void Load_throws_when_a_source_system_status_has_two_moves_from_one_state()
+	public void Load_throws_when_a_submission_state_has_two_moves_from_one_state()
 	{
 		var registry = new CaseRegistry([]);
 		var invalid = TestCaseType.Reopenable(sourceSystem: TestCaseType.SourceSystemWorkflow(
 			moves:
 			[
-				new CaseSourceSystemMove("Cancelled", ["submitted"], "cancelled"),
-				new CaseSourceSystemMove("Cancelled", ["accepted", "SUBMITTED"], "cancelled-after-reopen"),
+				new CaseSourceSystemMove("cancelled", ["submitted"], "cancelled"),
+				new CaseSourceSystemMove("cancelled", ["accepted", "SUBMITTED"], "cancelled-after-reopen"),
 			]));
 
 		var load = () => registry.Load([invalid]);
 
 		load.Should().Throw<InvalidCaseModuleConfigException>()
-			.WithMessage("*source system status 'Cancelled' has more than one move from state 'SUBMITTED'*");
+			.WithMessage("*submission state 'cancelled' has more than one move from state 'SUBMITTED'*");
 	}
 
 	[Theory]
@@ -294,14 +308,14 @@ public class CaseRegistryTests
 	[Theory]
 	[InlineData("states")]
 	[InlineData("moves")]
-	[InlineData("status")]
+	[InlineData("submissionState")]
 	[InlineData("fromStateIds")]
 	[InlineData("toStateId")]
 	public void Load_throws_when_the_source_system_workflow_leaves_out_a_field(string missing)
 	{
 		var registry = new CaseRegistry([]);
 		var move = new CaseSourceSystemMove(
-			missing == "status" ? null! : "Accepted",
+			missing == "submissionState" ? null! : "accepted",
 			missing == "fromStateIds" ? null! : ["submitted"],
 			missing == "toStateId" ? null! : "accepted");
 		var invalid = TestCaseType.Reopenable(sourceSystem: new CaseSourceSystemWorkflow(
@@ -311,6 +325,6 @@ public class CaseRegistryTests
 		var load = () => registry.Load([invalid]);
 
 		load.Should().Throw<InvalidCaseModuleConfigException>()
-			.WithMessage("*source system workflow without 'states' or 'moves', or a move without 'status', 'fromStateIds' or 'toStateId'*");
+			.WithMessage("*source system workflow without 'states' or 'moves', or a move without 'submissionState', 'fromStateIds' or 'toStateId'*");
 	}
 }
