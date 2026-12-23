@@ -19,16 +19,10 @@ public interface ICasePersistence
 	/// <summary>Store a new case.</summary>
 	Task CreateAsync(Case caseRecord, CancellationToken cancellationToken = default);
 
-	/// <summary>
-	/// The case with this id, or <c>null</c> when there is none or it is hidden:
-	/// in one of its type's <see cref="CaseSourceSystemWorkflow.States"/>.
-	/// </summary>
+	/// <summary>The case with this id; <c>null</c> when missing or hidden (<see cref="CaseSourceSystemWorkflow.States"/>).</summary>
 	Task<Case?> GetByIdAsync(string id, CancellationToken cancellationToken = default);
 
-	/// <summary>
-	/// The submission's case, hidden or not, so that intake never creates a
-	/// second one.
-	/// </summary>
+	/// <summary>The submission's case, hidden or not.</summary>
 	Task<Case?> FindBySourceSystemIdAsync(
 		string caseType,
 		string sourceSystemId,
@@ -38,8 +32,7 @@ public interface ICasePersistence
 	/// <summary>
 	/// Return a single page of cases matching <paramref name="query"/>,
 	/// most-recently-submitted first, together with the total number of
-	/// matches across every page. Hidden cases (see
-	/// <see cref="GetByIdAsync"/>) are left out of both.
+	/// matches across every page. Hidden cases are left out.
 	///
 	/// The per-item <see cref="Case.Timeline"/> is excluded server-side.
 	/// The returned <see cref="Case"/> instances therefore
@@ -255,8 +248,7 @@ public sealed class CasePersistence
 		return new CasePage(items, totalCount, page, pageSize);
 	}
 
-	// Leaves out the cases in a state only their type's source system uses, such
-	// as REMOVED. Read from the live case types, like the moves into it.
+	// Leaves out cases in a source system state, such as REMOVED.
 	private FilterDefinition<Case> NotHidden()
 	{
 		var builder = Builders<Case>.Filter;

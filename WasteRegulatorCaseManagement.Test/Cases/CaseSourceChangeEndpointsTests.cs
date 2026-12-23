@@ -16,15 +16,14 @@ public class CaseSourceChangeEndpointsTests(MongoIntegrationFixture fixture) : C
 	private const string Route = "/cases/source-changes";
 	private const string ReplayHeader = "X-Idempotent-Replay";
 	private const string CancelReason = "Cancelled in Waste Obligations";
-	private static readonly DateTime SeededAt = new(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc);
-	private static readonly DateTime ChangedAt = new(2026, 12, 20, 14, 30, 0, DateTimeKind.Utc);
+	private static readonly DateTime s_seededAt = new(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc);
+	private static readonly DateTime s_changedAt = new(2026, 12, 20, 14, 30, 0, DateTimeKind.Utc);
 
 	private static CaseSourceChangeRequest Change(
 		string sourceSystemId, string submissionState, string? reason = null) =>
-		new("CSoC", sourceSystemId, submissionState, reason, "old-journey-user", "Olive Journey", ChangedAt);
+		new("CSoC", sourceSystemId, submissionState, reason, "old-journey-user", "Olive Journey", s_changedAt);
 
-	// A CSoC case in the store as it would be in that state: assigned while
-	// open, otherwise closed by an earlier caseworker with a decision.
+	// Assigned while open, otherwise closed with a decision.
 	private static async Task<Case> SeedAsync(
 		CaseEndpointsTestFactory factory,
 		string stateId,
@@ -41,15 +40,15 @@ public class CaseSourceChangeEndpointsTests(MongoIntegrationFixture fixture) : C
 			OrgId = "org-00456",
 			StateId = stateId,
 			IsTerminal = !isOpen,
-			SubmittedAt = SeededAt,
-			LastModifiedAt = SeededAt,
+			SubmittedAt = s_seededAt,
+			LastModifiedAt = s_seededAt,
 			AssignedToId = isOpen ? TestCaseworkerClaims.UserId : null,
 			AssignedToName = isOpen ? TestCaseworkerClaims.UserName : null,
 			AssignedBy = isOpen ? TestCaseworkerClaims.UserId : null,
-			AssignedAt = isOpen ? SeededAt : null,
+			AssignedAt = isOpen ? s_seededAt : null,
 			ClosedById = isOpen ? null : "earlier-caseworker",
 			ClosedByName = isOpen ? null : "Earlier Caseworker",
-			ClosedAt = isOpen ? null : SeededAt,
+			ClosedAt = isOpen ? null : s_seededAt,
 			Decision = isOpen ? null : new Dictionary<string, string> { ["reason"] = "Earlier decision" },
 		};
 		configure?.Invoke(caseRecord);
@@ -97,7 +96,7 @@ public class CaseSourceChangeEndpointsTests(MongoIntegrationFixture fixture) : C
 			IsTerminal = true,
 			ClosedById = "old-journey-user",
 			ClosedByName = "Olive Journey",
-			ClosedAt = (DateTime?)ChangedAt,
+			ClosedAt = (DateTime?)s_changedAt,
 			AssignedToId = (string?)null,
 			AssignedToName = (string?)null,
 			AssignedAt = (DateTime?)null,
@@ -121,7 +120,7 @@ public class CaseSourceChangeEndpointsTests(MongoIntegrationFixture fixture) : C
 			Action = "state-changed",
 			ActionDisplayName = "Changed in the source system",
 			Details = expectedDetails,
-			PerformedAt = ChangedAt,
+			PerformedAt = s_changedAt,
 			PerformedById = "old-journey-user",
 			PerformedByName = "Olive Journey",
 			StateId = toStateId,
@@ -335,7 +334,7 @@ public class CaseSourceChangeEndpointsTests(MongoIntegrationFixture fixture) : C
 			{
 				Action = "note-added",
 				ActionDisplayName = "Note added",
-				PerformedAt = SeededAt,
+				PerformedAt = s_seededAt,
 				PerformedById = "someone-else",
 				StateId = "SUBMITTED",
 			});

@@ -1,0 +1,21 @@
+info:
+  name: Apply source system change
+  type: http
+  seq: 19
+http:
+  method: POST
+  url: "{{baseUrl}}/cases/source-changes"
+  auth: inherit
+  body:
+    type: json
+    data: |-
+      {
+        "caseType": "CSoC",
+        "sourceSystemId": "{{sourceSystemId}}",
+        "submissionState": "CANCELLED",
+        "reason": "Submitted against the wrong obligation year.",
+        "changedById": "{{userId}}",
+        "changedByName": "{{userName}}"
+      }
+settings:
+  encodeUrl: true

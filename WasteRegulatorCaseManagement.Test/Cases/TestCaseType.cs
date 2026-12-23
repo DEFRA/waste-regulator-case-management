@@ -86,11 +86,7 @@ internal static class TestCaseType
 			SourceSystem = sourceSystem,
 		};
 
-	/// <summary>
-	/// A source-system workflow shaped like CSoC's, for
-	/// <see cref="Reopenable"/>: the source system can accept, cancel or
-	/// remove a submission.
-	/// </summary>
+	/// <summary>A source system workflow like CSoC's, for <see cref="Reopenable"/>.</summary>
 	public static CaseSourceSystemWorkflow SourceSystemWorkflow(
 		IReadOnlyCollection<CaseState>? states = null,
 		IReadOnlyCollection<CaseSourceSystemMove>? moves = null) =>

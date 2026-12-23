@@ -2,17 +2,9 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace WasteRegulatorCaseManagement.Cases;
 
-/// <summary>
-/// Validates a <see cref="CaseSourceChangeRequest"/> against its case type
-/// and turns it into a <see cref="CaseSourceChange"/>.
-/// </summary>
+/// <summary>Validates a <see cref="CaseSourceChangeRequest"/> against its case type.</summary>
 internal static class CaseSourceChangeBinding
 {
-	/// <summary>
-	/// Sets <paramref name="type"/> and <paramref name="change"/> when the
-	/// request is valid; otherwise sets <paramref name="error"/> to a message
-	/// describing the first problem.
-	/// </summary>
 	public static bool TryRead(
 		CaseSourceChangeRequest request,
 		CaseRegistry registry,

@@ -69,8 +69,8 @@ and every "Try it out" call is sent with that user's trust headers:
 `x-cdp-client-id`, `x-cdp-user-id` and `x-cdp-user-nation` (`ENGLAND`). The selection persists in the browser's
 `localStorage`. Picking "— anonymous —" clears it.
 
-The caseworkers are sent with the client id `local-swagger-ui`. To create a
-case with `POST /cases`, pick "Case Intake Processor", which sends only
+The caseworkers are sent with the client id `local-swagger-ui`. To call
+`POST /cases` or `POST /cases/source-changes`, pick "Case Intake Processor", which sends only
 `x-cdp-client-id: case-intake-processor`.
 
 > The cURL preview Swagger UI shows in the response panel is generated
@@ -119,6 +119,7 @@ You will need to add the relevant secrets to be able to use it against cdp-dev.
 | GET    | `/swagger`                       | Anyone                    | Swagger UI explorer (non-Production)   |
 | GET    | `/documentation`                 | Anyone                    | ReDoc API documentation                |
 | POST   | `/cases`                         | Case Intake Processor     | Create a case for a submission         |
+| POST   | `/cases/source-changes`          | Case Intake Processor     | Apply a change made in the source system |
 | GET    | `/cases`                         | Caseworker                | List cases in the caller's nation      |
 | GET    | `/cases/search`                  | Caseworker                | Search cases by organisation name or ID |
 | GET    | `/cases/{id}`                    | Caseworker                | Get a case                             |
@@ -142,7 +143,7 @@ API key registered for that client id in `x-cdp-auth-key` (see
 registered:
 
 - **The [Case Intake Processor](https://github.com/DEFRA/waste-case-intake-processor/)**
-  is the only caller that can create cases.
+  is the only caller that can create cases or apply source system changes.
 - **The regulator frontend** acts for a caseworker, forwarding the user's id
   and nation as headers, and their name and email in the body of each request
   that changes a case. A caseworker sees and acts on the

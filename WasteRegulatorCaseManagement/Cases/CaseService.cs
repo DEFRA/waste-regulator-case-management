@@ -68,14 +68,7 @@ public interface ICaseService
 		CancellationToken cancellationToken = default
 	);
 
-	/// <summary>
-	/// Move the case of a submission that changed in the source system, as
-	/// the live <paramref name="type"/>'s source system workflow says. The
-	/// case need not be assigned and no completion event is written, because
-	/// the source system already knows. A change the workflow has no move for
-	/// from the case's state, such as a repeated or late one, returns the case
-	/// unchanged as an idempotent replay.
-	/// </summary>
+	/// <summary>Apply a source system change to its case, without a completion event.</summary>
 	Task<CaseActionResult> ApplySourceChangeAsync(
 		CaseModuleConfig type,
 		CaseSourceChange change,
@@ -160,7 +153,7 @@ public sealed record CaseEngineProjection(
 	IReadOnlyCollection<CaseTransition> AvailableActions
 );
 
-public sealed class CaseService : ICaseService
+public sealed partial class CaseService : ICaseService
 {
 	private const string SourceKey = "source";
 	private const string PreviousAssigneeIdKey = "previousAssigneeId";
@@ -673,12 +666,7 @@ public sealed class CaseService : ICaseService
 		);
 		if (move is null)
 		{
-			_logger.LogInformation(
-				"Case {CaseId} ({CaseType}) left in {StateId}: its state has no move for the change in the source system",
-				caseRecord.Id,
-				caseRecord.CaseType,
-				caseRecord.StateId
-			);
+			LogSourceChangeIgnored(caseRecord.Id, caseRecord.CaseType, caseRecord.StateId);
 			return CaseActionResult.IdempotentReplay(caseRecord);
 		}
 
@@ -693,13 +681,7 @@ public sealed class CaseService : ICaseService
 		{
 			return ConcurrencyConflict(caseRecord.Id);
 		}
-		_logger.LogInformation(
-			"Case {CaseId} ({CaseType}) moved from {FromState} to {ToState} by a change in the source system",
-			caseRecord.Id,
-			caseRecord.CaseType,
-			previousState,
-			caseRecord.StateId
-		);
+		LogSourceChangeApplied(caseRecord.Id, caseRecord.CaseType, previousState, caseRecord.StateId);
 
 		return CaseActionResult.Success(caseRecord);
 	}
@@ -725,8 +707,7 @@ public sealed class CaseService : ICaseService
 			details["reason"] = change.Reason;
 		}
 
-		// A state only the source system uses, such as REMOVED, is not a
-		// decision on the submission, so the case keeps its earlier closure.
+		// A source system state, such as REMOVED, keeps the earlier closure.
 		var sourceSystemState = type.SourceSystem?.States.FirstOrDefault(s => IsState(s, move.ToStateId));
 		var toState = sourceSystemState ?? type.AllStates().First(s => IsState(s, move.ToStateId));
 		var changedAt = change.ChangedAt ?? now;
@@ -1767,4 +1748,16 @@ public sealed class CaseService : ICaseService
 		var id = user?.FindFirstValue("user:id");
 		return string.IsNullOrWhiteSpace(id) ? null : id;
 	}
+
+	[LoggerMessage(
+		LogLevel.Information,
+		"Case {CaseId} ({CaseType}) left in {StateId}: its state has no move for the change in the source system"
+	)]
+	private partial void LogSourceChangeIgnored(string caseId, string caseType, string stateId);
+
+	[LoggerMessage(
+		LogLevel.Information,
+		"Case {CaseId} ({CaseType}) moved from {FromState} to {ToState} by a change in the source system"
+	)]
+	private partial void LogSourceChangeApplied(string caseId, string caseType, string fromState, string toState);
 }

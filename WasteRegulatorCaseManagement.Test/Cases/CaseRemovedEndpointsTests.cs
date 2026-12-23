@@ -7,10 +7,7 @@ using WasteRegulatorCaseManagement.Test.TestSupport;
 
 namespace WasteRegulatorCaseManagement.Test.Cases;
 
-/// <summary>
-/// Tests that a case removed by the source system is no longer returned or changed by any endpoint, against
-/// ephemeral MongoDB, through <see cref="CaseEndpointsTestFactory"/>.
-/// </summary>
+/// <summary>Tests that no endpoint returns or changes a removed case.</summary>
 public class CaseRemovedEndpointsTests(MongoIntegrationFixture fixture) : CaseEndpointsTestBase(fixture)
 {
 	private static object Submission(string sourceSystemId, string? initialState = null) =>
@@ -63,10 +60,10 @@ public class CaseRemovedEndpointsTests(MongoIntegrationFixture fixture) : CaseEn
 		var cancellationToken = TestContext.Current.CancellationToken;
 		await using var factory = NewFactory();
 		using var client = factory.CreateClient();
-		var kept = await SubmitAsync(client, cancellationToken, stateId);
-		var removed = await SubmitRemovedAsync(client, cancellationToken, stateId);
+		var (keptId, _) = await SubmitAsync(client, cancellationToken, stateId);
+		var (removedId, _) = await SubmitRemovedAsync(client, cancellationToken, stateId);
 
-		var byId = await client.GetAsync($"/cases/{removed.Id}", cancellationToken);
+		var byId = await client.GetAsync($"/cases/{removedId}", cancellationToken);
 		var list = await client.GetFromJsonAsync<CaseListResponse>("/cases", cancellationToken);
 		var sortedList = await client.GetFromJsonAsync<CaseListResponse>("/cases?sort=status", cancellationToken);
 		var search = await client.GetFromJsonAsync<CaseListResponse>("/cases/search?search=acme", cancellationToken);
@@ -75,7 +72,7 @@ public class CaseRemovedEndpointsTests(MongoIntegrationFixture fixture) : CaseEn
 		byId.StatusCode.Should().Be(HttpStatusCode.NotFound);
 		foreach (var page in new[] { list, sortedList, search })
 		{
-			page.Should().BeEquivalentTo(new { Items = new[] { new { kept.Id } }, TotalCount = 1 });
+			page.Should().BeEquivalentTo(new { Items = new[] { new { Id = keptId } }, TotalCount = 1 });
 		}
 	}
 
@@ -95,14 +92,14 @@ public class CaseRemovedEndpointsTests(MongoIntegrationFixture fixture) : CaseEn
 		var cancellationToken = TestContext.Current.CancellationToken;
 		await using var factory = NewFactory();
 		using var client = factory.CreateClient();
-		var removed = await SubmitRemovedAsync(client, cancellationToken);
-		var before = await StoredAsync(factory, removed.SourceSystemId, cancellationToken);
+		var (removedId, removedSourceId) = await SubmitRemovedAsync(client, cancellationToken);
+		var before = await StoredAsync(factory, removedSourceId, cancellationToken);
 
-		var response = await client.PostAsJsonAsync($"/cases/{removed.Id}/{route}", body, cancellationToken);
+		var response = await client.PostAsJsonAsync($"/cases/{removedId}/{route}", body, cancellationToken);
 
 		using var scope = new AssertionScope();
 		response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-		(await StoredAsync(factory, removed.SourceSystemId, cancellationToken)).Should().BeEquivalentTo(before);
+		(await StoredAsync(factory, removedSourceId, cancellationToken)).Should().BeEquivalentTo(before);
 	}
 
 	[Theory]
@@ -114,15 +111,15 @@ public class CaseRemovedEndpointsTests(MongoIntegrationFixture fixture) : CaseEn
 		var cancellationToken = TestContext.Current.CancellationToken;
 		await using var factory = NewFactory();
 		using var client = factory.CreateClient();
-		var kept = await SubmitAsync(client, cancellationToken);
-		await factory.AssignInStoreAsync(kept.Id, "bob-2", cancellationToken);
-		var removed = await SubmitRemovedAsync(client, cancellationToken);
+		var (keptId, keptSourceId) = await SubmitAsync(client, cancellationToken);
+		await factory.AssignInStoreAsync(keptId, "bob-2", cancellationToken);
+		var (removedId, _) = await SubmitRemovedAsync(client, cancellationToken);
 
 		var response = await client.PostAsJsonAsync(
 			$"/cases/{route}",
 			new
 			{
-				caseIds = new[] { removed.Id, kept.Id },
+				caseIds = new[] { removedId, keptId },
 				assigneeId = "alice-1",
 				assigneeName = "Alice Example",
 				actorName = "Casey Worker",
@@ -133,9 +130,9 @@ public class CaseRemovedEndpointsTests(MongoIntegrationFixture fixture) : CaseEn
 		response.StatusCode.Should().Be(HttpStatusCode.OK);
 		var body = await response.Content.ReadAsStringAsync(cancellationToken);
 		using var json = System.Text.Json.JsonDocument.Parse(body);
-		(await StoredAsync(factory, kept.SourceSystemId, cancellationToken)).AssignedToId.Should().Be(expectedAssigneeId);
+		(await StoredAsync(factory, keptSourceId, cancellationToken)).AssignedToId.Should().Be(expectedAssigneeId);
 		var failed = json.RootElement.GetProperty("failed").EnumerateArray().Should().ContainSingle().Which;
-		failed.GetProperty("caseId").GetString().Should().Be(removed.Id);
+		failed.GetProperty("caseId").GetString().Should().Be(removedId);
 		failed.GetProperty("reason").GetString().Should().Be("not_found");
 	}
 
@@ -167,10 +164,10 @@ public class CaseRemovedEndpointsTests(MongoIntegrationFixture fixture) : CaseEn
 		var cancellationToken = TestContext.Current.CancellationToken;
 		await using var factory = NewFactory();
 		using var client = factory.CreateClient();
-		var removed = await SubmitRemovedAsync(client, cancellationToken);
+		var (removedId, removedSourceId) = await SubmitRemovedAsync(client, cancellationToken);
 
-		var response = await client.PostAsJsonAsync("/cases", Submission(removed.SourceSystemId), cancellationToken);
-		var byId = await client.GetAsync($"/cases/{removed.Id}", cancellationToken);
+		var response = await client.PostAsJsonAsync("/cases", Submission(removedSourceId), cancellationToken);
+		var byId = await client.GetAsync($"/cases/{removedId}", cancellationToken);
 
 		using var scope = new AssertionScope();
 		response.StatusCode.Should().Be(HttpStatusCode.OK);

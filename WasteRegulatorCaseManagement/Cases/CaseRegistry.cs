@@ -88,9 +88,7 @@ public sealed class CaseRegistry
 		|| workflow.Moves.Any(move =>
 			string.IsNullOrWhiteSpace(move.SubmissionState) || move.FromStateIds is null || move.ToStateId is null);
 
-	// The source system can move a case between any declared states, but a
-	// submission state must lead to one state only from each state. It is sent by
-	// the caller and matched exactly, so it must be spelled as declared.
+	// Each submission state has at most one move from a state.
 	private static void ValidateSourceSystem(
 		CaseModuleConfig type,
 		CaseSourceSystemWorkflow sourceSystem,
