@@ -8,7 +8,7 @@ namespace WasteRegulatorCaseManagement.Cases;
 /// case's <see cref="CaseTemplateSnapshot"/>. A case type without one ignores
 /// changes in the source system.
 /// </summary>
-/// <param name="States">The states only the source system can move a case into.</param>
+/// <param name="States">The states only the source system can move a case into, such as <c>REMOVED</c>. A case in one is hidden from caseworkers.</param>
 /// <param name="Moves">What each new submission state does to a case, by the state the case is in.</param>
 [BsonIgnoreExtraElements]
 public sealed record CaseSourceSystemWorkflow(
