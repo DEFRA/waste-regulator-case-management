@@ -85,6 +85,8 @@ docs:
     `Submit cancelled after reopen case (bulk load)` shows the bulk load creating a case already in a reopen state, `CANCELLED_AFTER_REOPEN`, as for a declaration that was accepted and then cancelled. It does not change `caseId`.
 
     `List reopened cases` lists the cases in any of the three reopen states.
+
+    `Search cases` searches the caseworker's nation by organisation name or reference: `search` is required and matched partially, ignoring case. It can be narrowed with `caseType`, `producerType` and `relevantYear`, and returns the newest submission first (`dir=asc` for oldest first). The request has `producerType` (once for each producer type), `relevantYear`, `dir` and `page` ready but disabled; tick them in Bruno to use them.
   type: text/markdown
 bundled: false
 extensions:
