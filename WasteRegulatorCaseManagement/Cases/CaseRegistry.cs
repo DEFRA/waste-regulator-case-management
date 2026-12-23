@@ -45,7 +45,14 @@ public sealed class CaseRegistry
 				$"Case type '{type.CaseType}' has a reopen workflow without 'fromStateIds', 'states' or 'transitions'.");
 		}
 
-		var repeatedState = type.AllStates()
+		if (type.SourceSystem is { } workflow && LeavesOutAField(workflow))
+		{
+			throw new InvalidCaseModuleConfigException(
+				$"Case type '{type.CaseType}' has a source system workflow without 'states' or 'moves', or a move without 'status', 'fromStateIds' or 'toStateId'.");
+		}
+
+		var declaredStates = type.AllStates().Concat(type.SourceSystem?.States ?? []).ToList();
+		var repeatedState = declaredStates
 			.GroupBy(s => s.Id, StringComparer.OrdinalIgnoreCase)
 			.FirstOrDefault(group => group.Count() > 1);
 		if (repeatedState is not null)
@@ -67,6 +74,45 @@ public sealed class CaseRegistry
 		if (type.Reopen is { } reopen)
 		{
 			ValidateReopen(type, reopen);
+		}
+
+		if (type.SourceSystem is { } sourceSystem)
+		{
+			ValidateSourceSystem(type, sourceSystem, declaredStates);
+		}
+	}
+
+	// A workflow read from JSON or BSON gets null for a field it leaves out.
+	private static bool LeavesOutAField(CaseSourceSystemWorkflow workflow) =>
+		workflow is { States: null } or { Moves: null }
+		|| workflow.Moves.Any(move =>
+			string.IsNullOrWhiteSpace(move.Status) || move.FromStateIds is null || move.ToStateId is null);
+
+	// The source system can move a case between any declared states, but a
+	// status must lead to one state only from each state.
+	private static void ValidateSourceSystem(
+		CaseModuleConfig type,
+		CaseSourceSystemWorkflow sourceSystem,
+		IReadOnlyCollection<CaseState> declaredStates
+	)
+	{
+		var stateIds = declaredStates.Select(s => s.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+		var seen = new HashSet<(string Status, string FromStateId)>();
+		foreach (var move in sourceSystem.Moves)
+		{
+			var undeclared = move.FromStateIds.Append(move.ToStateId).FirstOrDefault(id => !stateIds.Contains(id));
+			if (undeclared is not null)
+			{
+				throw new InvalidCaseModuleConfigException(
+					$"Case type '{type.CaseType}' source system status '{move.Status}' uses undeclared state '{undeclared}'.");
+			}
+
+			var repeated = move.FromStateIds.FirstOrDefault(id => !seen.Add((move.Status, id.ToUpperInvariant())));
+			if (repeated is not null)
+			{
+				throw new InvalidCaseModuleConfigException(
+					$"Case type '{type.CaseType}' source system status '{move.Status}' has more than one move from state '{repeated}'.");
+			}
 		}
 	}
 

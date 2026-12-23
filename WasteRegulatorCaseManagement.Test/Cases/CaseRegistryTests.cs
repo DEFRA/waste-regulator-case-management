@@ -231,4 +231,86 @@ public class CaseRegistryTests
 		// Assert
 		load.Should().Throw<InvalidCaseModuleConfigException>().WithMessage("*reopen workflow without 'fromStateIds', 'states' or 'transitions'*");
 	}
+
+	[Fact]
+	public void Load_accepts_a_type_with_a_source_system_workflow()
+	{
+		var registry = new CaseRegistry([]);
+		var type = TestCaseType.Reopenable(sourceSystem: TestCaseType.SourceSystemWorkflow());
+
+		registry.Load([type]);
+
+		registry.Find("reopenable").Should().BeSameAs(type);
+	}
+
+	[Theory]
+	[InlineData("approved", "accepted", "approved")]
+	[InlineData("submitted", "approved", "approved")]
+	public void Load_throws_when_a_source_system_move_uses_an_undeclared_state(
+		string fromStateId, string toStateId, string undeclared)
+	{
+		var registry = new CaseRegistry([]);
+		var invalid = TestCaseType.Reopenable(sourceSystem: TestCaseType.SourceSystemWorkflow(
+			moves: [new CaseSourceSystemMove("Accepted", [fromStateId], toStateId)]));
+
+		var load = () => registry.Load([invalid]);
+
+		load.Should().Throw<InvalidCaseModuleConfigException>()
+			.WithMessage($"*source system status 'Accepted' uses undeclared state '{undeclared}'*");
+	}
+
+	[Fact]
+	public void Load_throws_when_a_source_system_status_has_two_moves_from_one_state()
+	{
+		var registry = new CaseRegistry([]);
+		var invalid = TestCaseType.Reopenable(sourceSystem: TestCaseType.SourceSystemWorkflow(
+			moves:
+			[
+				new CaseSourceSystemMove("Cancelled", ["submitted"], "cancelled"),
+				new CaseSourceSystemMove("Cancelled", ["accepted", "SUBMITTED"], "cancelled-after-reopen"),
+			]));
+
+		var load = () => registry.Load([invalid]);
+
+		load.Should().Throw<InvalidCaseModuleConfigException>()
+			.WithMessage("*source system status 'Cancelled' has more than one move from state 'SUBMITTED'*");
+	}
+
+	[Theory]
+	[InlineData("ACCEPTED")]
+	[InlineData("REOPENED")]
+	public void Load_throws_when_a_source_system_state_repeats_a_state_id(string repeated)
+	{
+		var registry = new CaseRegistry([]);
+		var invalid = TestCaseType.Reopenable(sourceSystem: TestCaseType.SourceSystemWorkflow(
+			states: [new CaseState(repeated, "Repeated", IsTerminal: true)], moves: []));
+
+		var load = () => registry.Load([invalid]);
+
+		load.Should().Throw<InvalidCaseModuleConfigException>()
+			.WithMessage($"*declares state '{repeated}' more than once*");
+	}
+
+	[Theory]
+	[InlineData("states")]
+	[InlineData("moves")]
+	[InlineData("status")]
+	[InlineData("fromStateIds")]
+	[InlineData("toStateId")]
+	public void Load_throws_when_the_source_system_workflow_leaves_out_a_field(string missing)
+	{
+		var registry = new CaseRegistry([]);
+		var move = new CaseSourceSystemMove(
+			missing == "status" ? null! : "Accepted",
+			missing == "fromStateIds" ? null! : ["submitted"],
+			missing == "toStateId" ? null! : "accepted");
+		var invalid = TestCaseType.Reopenable(sourceSystem: new CaseSourceSystemWorkflow(
+			missing == "states" ? null! : [],
+			missing == "moves" ? null! : [move]));
+
+		var load = () => registry.Load([invalid]);
+
+		load.Should().Throw<InvalidCaseModuleConfigException>()
+			.WithMessage("*source system workflow without 'states' or 'moves', or a move without 'status', 'fromStateIds' or 'toStateId'*");
+	}
 }

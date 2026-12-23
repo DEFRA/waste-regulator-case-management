@@ -41,6 +41,12 @@ public sealed class CaseModuleConfig : ICaseTemplate
 	/// <summary>The reopen workflow, or <see langword="null"/> when cases of this type can't be reopened.</summary>
 	public CaseReopenWorkflow? Reopen { get; init; }
 
+	/// <summary>
+	/// The moves the source system can make, or <see langword="null"/> when
+	/// cases of this type don't follow changes there.
+	/// </summary>
+	public CaseSourceSystemWorkflow? SourceSystem { get; init; }
+
 	[BsonIgnore]
 	[JsonIgnore]
 	public CaseState InitialState =>
