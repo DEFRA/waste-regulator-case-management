@@ -568,10 +568,7 @@ public class CaseListEndpointsTests(MongoIntegrationFixture fixture)
 		var body = TestAsserts.NotNull(
 			System.Text.Json.JsonSerializer.Deserialize<CaseListResponse>(
 				rawJson,
-				new System.Text.Json.JsonSerializerOptions
-				{
-					PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
-				}
+				System.Text.Json.JsonSerializerOptions.Web
 			)
 		);
 		var item = body.Items.Should().ContainSingle().Subject;

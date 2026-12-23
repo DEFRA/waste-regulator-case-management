@@ -541,15 +541,15 @@ public class CaseActionEndpointsTests(MongoIntegrationFixture fixture)
 	// submitter, since authorization is the frontend's responsibility now.
 	// ----------------------------------------------------------------
 
-	public static IEnumerable<TheoryDataRow<string, string, object?>> MutationCases() =>
-		new TheoryDataRow<string, string, object?>[]
+	public static IEnumerable<TheoryDataRow<string, string, string?>> MutationCases() =>
+		new TheoryDataRow<string, string, string?>[]
 		{
 			new("POST", "/cases/{id}/actions/approve", null)
 			{
 				TestDisplayName = "ApplyAction",
 			},
 			new("POST", "/cases/{id}/unassign", null) { TestDisplayName = "Unassign" },
-			new("POST", "/cases/{id}/notes", new { text = "anything" })
+			new("POST", "/cases/{id}/notes", "anything")
 			{
 				TestDisplayName = "AddNote",
 			},
@@ -560,7 +560,7 @@ public class CaseActionEndpointsTests(MongoIntegrationFixture fixture)
 	public async Task Mutation_operates_on_item_regardless_of_submitter(
 		string method,
 		string pathTemplate,
-		object? body
+		string? noteText
 	)
 	{
 		// RBAC lives in the frontend now: the backend performs whatever
@@ -587,6 +587,7 @@ public class CaseActionEndpointsTests(MongoIntegrationFixture fixture)
 		);
 
 		var path = pathTemplate.Replace("{id}", id.ToString());
+		object? body = noteText is null ? null : new { text = noteText };
 		HttpResponseMessage response = method switch
 		{
 			"POST" when body is null => await client.PostAsync(
