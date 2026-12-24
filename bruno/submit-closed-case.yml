@@ -38,5 +38,6 @@ runtime:
     - type: after-response
       code: |-
         bru.setVar("caseId", res.getBody().id);
+        bru.setVar("sourceSystemId", res.getBody().sourceSystemId);
 settings:
   encodeUrl: true

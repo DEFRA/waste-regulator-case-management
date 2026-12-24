@@ -23,7 +23,8 @@ request:
   scripts:
     - type: before-request
       code: |-
-        const isCaseIntake = req.getMethod() === "POST" && req.getUrl().endsWith("/cases");
+        const isCaseIntake = req.getMethod() === "POST"
+          && ["/cases", "/cases/source-changes"].some((path) => req.getUrl().endsWith(path));
         const clientId = isCaseIntake
           ? bru.getEnvVar("caseIntakeClientId")
           : bru.getEnvVar("frontendClientId");
@@ -67,7 +68,7 @@ docs:
 
     The collection's pre-request script then sets the caller headers:
 
-    - `POST /cases` is sent as the Case Intake Processor (`caseIntakeClientId`).
+    - `POST /cases` and `POST /cases/source-changes` are sent as the Case Intake Processor (`caseIntakeClientId`).
     - Every other request is sent as the regulator frontend (`frontendClientId`), acting for the caseworker in the environment's `userId` and `userNation`. Requests that change a case send the caseworker's `userName` and `userEmail` in their body as `actorName` and `actorEmail`.
 
     When that caller's API key is set, the script also sends it in `x-cdp-auth-key`, as described in the service's [caller API keys](https://github.com/DEFRA/waste-regulator-case-management/blob/main/docs/cdp-deployment.md#caller-api-keys).
@@ -85,6 +86,8 @@ docs:
     `Submit cancelled after reopen case (bulk load)` shows the bulk load creating a case already in a reopen state, `CANCELLED_AFTER_REOPEN`, as for a declaration that was accepted and then cancelled. It does not change `caseId`.
 
     `List reopened cases` lists the cases in any of the three reopen states.
+
+    `Apply source system change` cancels the submission of the last `Submit case` or `Submit closed case (bulk load)` in the source system, using the `sourceSystemId` they save. Run in order, the case is in `CLOSED_NO_CHANGE` by then and moves to `CANCELLED_AFTER_REOPEN`.
 
     `Search cases` searches the caseworker's nation by organisation name or reference: `search` is required and matched partially, ignoring case. It can be narrowed with `caseType`, `producerType` and `relevantYear`, and returns the newest submission first (`dir=asc` for oldest first). The request has `producerType` (once for each producer type), `relevantYear`, `dir` and `page` ready but disabled; tick them in Bruno to use them.
   type: text/markdown

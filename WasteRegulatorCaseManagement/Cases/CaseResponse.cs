@@ -20,7 +20,7 @@ public sealed record CaseResponse(
 	[property: Description("Case type, such as `CSoC`.")]
 	string CaseType,
 
-	[property: Description("Current state, one of the case type's main or reopen states.")]
+	[property: Description("Current state, one of the case type's main, reopen or source system states.")]
 	string StateId,
 
 	[property: Description("Whether the current state concludes the case.")]

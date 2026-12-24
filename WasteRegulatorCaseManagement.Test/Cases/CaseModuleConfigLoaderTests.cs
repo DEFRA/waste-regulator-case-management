@@ -174,6 +174,30 @@ public sealed class CaseModuleConfigLoaderTests : IAsyncDisposable
 	}
 
 	[Fact]
+	public async Task Start_loads_the_embedded_CSoC_configuration_with_its_source_system_workflow()
+	{
+		var cancellationToken = TestContext.Current.CancellationToken;
+		var expected = new CaseSourceSystemWorkflow(
+			[new CaseState("REMOVED", "Removed", IsTerminal: true, PublishesCompletionEvent: false)],
+			[
+				new CaseSourceSystemMove("ACCEPTED", ["SUBMITTED"], "ACCEPTED"),
+				new CaseSourceSystemMove("CANCELLED", ["SUBMITTED"], "CANCELLED"),
+				new CaseSourceSystemMove("CANCELLED", ["ACCEPTED", "REOPENED", "CLOSED_NO_CHANGE"], "CANCELLED_AFTER_REOPEN"),
+				new CaseSourceSystemMove(
+					"REMOVED",
+					["SUBMITTED", "CANCELLED", "ACCEPTED", "REOPENED", "CANCELLED_AFTER_REOPEN", "CLOSED_NO_CHANGE"],
+					"REMOVED"),
+			]);
+
+		await _loader.StartAsync(cancellationToken);
+
+		var loaded = TestAsserts.NotNull(_registry.Find("CSoC"));
+		using var scope = new AssertionScope();
+		loaded.SourceSystem.Should().BeEquivalentTo(expected, options => options.WithStrictOrdering());
+		loaded.TemplateVersion.Should().Be("v1");
+	}
+
+	[Fact]
 	public async Task Start_reads_a_stored_state_without_publishesCompletionEvent_as_publishing()
 	{
 		// Arrange: a case type stored before states had the field.

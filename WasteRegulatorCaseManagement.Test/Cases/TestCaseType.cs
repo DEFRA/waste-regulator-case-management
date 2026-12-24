@@ -72,7 +72,8 @@ internal static class TestCaseType
 	public static CaseModuleConfig Reopenable(
 		string caseType = "reopenable",
 		string templateVersion = "v1",
-		CaseReopenWorkflow? reopen = null) =>
+		CaseReopenWorkflow? reopen = null,
+		CaseSourceSystemWorkflow? sourceSystem = null) =>
 		new()
 		{
 			CaseType = caseType,
@@ -82,5 +83,23 @@ internal static class TestCaseType
 			States = ReopenableStates,
 			Transitions = ReopenableTransitions,
 			Reopen = reopen ?? ReopenWorkflow(),
+			SourceSystem = sourceSystem,
 		};
+
+	/// <summary>A source system workflow like CSoC's, for <see cref="Reopenable"/>.</summary>
+	public static CaseSourceSystemWorkflow SourceSystemWorkflow(
+		IReadOnlyCollection<CaseState>? states = null,
+		IReadOnlyCollection<CaseSourceSystemMove>? moves = null) =>
+		new(
+			states ?? [new CaseState("removed", "Removed", IsTerminal: true, PublishesCompletionEvent: false)],
+			moves ??
+			[
+				new CaseSourceSystemMove("accepted", ["submitted"], "accepted"),
+				new CaseSourceSystemMove("cancelled", ["submitted"], "cancelled"),
+				new CaseSourceSystemMove("cancelled", ["accepted", "reopened", "closed-no-change"], "cancelled-after-reopen"),
+				new CaseSourceSystemMove(
+					"removed",
+					["submitted", "accepted", "cancelled", "reopened", "cancelled-after-reopen", "closed-no-change"],
+					"removed"),
+			]);
 }

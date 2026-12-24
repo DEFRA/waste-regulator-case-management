@@ -24,5 +24,16 @@
       { "actionId": "cancel", "displayName": "Cancel", "fromStateId": "REOPENED", "toStateId": "CANCELLED_AFTER_REOPEN", "requiredDecisionFields": ["reason"] },
       { "actionId": "close-no-change", "displayName": "Close with no change", "fromStateId": "REOPENED", "toStateId": "CLOSED_NO_CHANGE", "requiredDecisionFields": ["reason"] }
     ]
+  },
+  "sourceSystem": {
+    "states": [
+      { "id": "REMOVED", "displayName": "Removed", "isTerminal": true, "publishesCompletionEvent": false }
+    ],
+    "moves": [
+      { "submissionState": "ACCEPTED", "fromStateIds": ["SUBMITTED"], "toStateId": "ACCEPTED" },
+      { "submissionState": "CANCELLED", "fromStateIds": ["SUBMITTED"], "toStateId": "CANCELLED" },
+      { "submissionState": "CANCELLED", "fromStateIds": ["ACCEPTED", "REOPENED", "CLOSED_NO_CHANGE"], "toStateId": "CANCELLED_AFTER_REOPEN" },
+      { "submissionState": "REMOVED", "fromStateIds": ["SUBMITTED", "CANCELLED", "ACCEPTED", "REOPENED", "CANCELLED_AFTER_REOPEN", "CLOSED_NO_CHANGE"], "toStateId": "REMOVED" }
+    ]
   }
 }

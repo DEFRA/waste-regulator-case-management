@@ -56,6 +56,18 @@ internal sealed class CaseOpenApiExampleTransformer : IOpenApiDocumentTransforme
                 }
                 """),
 
+			["ApplySourceChange"] = JsonNode.Parse("""
+				{
+					"caseType": "CSoC",
+					"sourceSystemId": "csoc-2024-eng-00123",
+					"submissionState": "CANCELLED",
+					"reason": "Submitted against the wrong obligation year.",
+					"changedById": "caseworker-abc123",
+					"changedByName": "Jane Smith",
+					"changedAt": "2024-11-05T14:30:00Z"
+				}
+				"""),
+
 			["ReopenCase"] = JsonNode.Parse(
 				"""{ "reason": "CSoC reopened", "actorName": "Jane Smith", "actorEmail": "jane.smith@example.com" }"""),
 

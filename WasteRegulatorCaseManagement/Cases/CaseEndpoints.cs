@@ -72,6 +72,28 @@ public static class CaseEndpoints
 			.RequireAuthorization(CaseIntakePolicy.Name);
 
 		group
+			.MapPost("/source-changes", ApplySourceChange)
+			.WithName("ApplySourceChange")
+			.WithSummary("Apply a change made to a submission in the source system")
+			.WithDescription(
+				"Called by the Case Intake Processor only; any other caller gets 403. Moves the case of "
+					+ "`sourceSystemId` to the state its case type sets for `submissionState`, such as `ACCEPTED`, whoever it "
+					+ "is assigned to, clears its assignee and writes one `state-changed` timeline entry. No completion "
+					+ "event is sent. A removed submission's case is hidden from caseworkers afterwards. If the case's "
+					+ "state has no move for `submissionState`, such as for a repeated or late change, the case is "
+					+ "returned unchanged with `X-Idempotent-Replay: true`. A submission without a case "
+					+ "returns 404, and a concurrent change 409."
+			)
+			.ProducesProblem(StatusCodes.Status400BadRequest)
+			.ProducesProblem(StatusCodes.Status401Unauthorized)
+			.ProducesProblem(StatusCodes.Status403Forbidden)
+			.ProducesProblem(StatusCodes.Status404NotFound)
+			.ProducesProblem(StatusCodes.Status409Conflict)
+			.DisableValidation()
+			.WithMetadata(new RequestSizeLimitAttribute(MaxActionBodyBytes))
+			.RequireAuthorization(CaseIntakePolicy.Name);
+
+		group
 			.MapGet("/search", Search)
 			.WithName("SearchCases")
 			.WithSummary("Search the cases in the caller's nation")
@@ -91,7 +113,8 @@ public static class CaseEndpoints
 			.WithSummary("Get a case")
 			.WithDescription(
 				"Returns the case with its timeline, newest entry first, and the actions its current state "
-					+ "allows. A case in another nation returns 404, as if it did not exist."
+					+ "allows. A case in another nation, or one removed in the source system, returns 404, as if it "
+					+ "did not exist."
 			)
 			.ProducesProblem(StatusCodes.Status403Forbidden)
 			.ProducesProblem(StatusCodes.Status404NotFound)
@@ -163,7 +186,7 @@ public static class CaseEndpoints
 			.WithDescription(
 				"Assigns up to 100 cases in one request, applying each case in its own transaction. "
 					+ "When `onlyIfUnassigned` is true, cases that already have an assignee are left unchanged "
-					+ "and reported in `failed` with reason `already_assigned`. Missing or cross-nation cases are "
+					+ "and reported in `failed` with reason `already_assigned`. Missing, cross-nation or removed cases are "
 					+ "reported as `not_found`, concluded cases as `terminal_state`, and concurrent update races "
 					+ "as `concurrency_conflict`."
 			)
@@ -198,7 +221,7 @@ public static class CaseEndpoints
 			.WithDescription(
 				"Unassigns up to 100 cases in one request, applying each case in its own transaction. "
 					+ "Cases that are already unassigned are left unchanged and returned in `unassigned` "
-					+ "without writing a timeline entry. Missing or cross-nation cases are reported in "
+					+ "without writing a timeline entry. Missing, cross-nation or removed cases are reported in "
 					+ "`failed` as `not_found`, concluded cases as `terminal_state`, and concurrent update "
 					+ "races as `concurrency_conflict`."
 			)
@@ -437,6 +460,27 @@ public static class CaseEndpoints
 		return hasClosure && !startState.IsTerminal
 			? "'closedById', 'closedByName' and 'closedAt' are only accepted for a case that starts in a terminal state."
 			: null;
+	}
+
+	internal static async Task<Results<Ok<CaseResponse>, NotFound, ProblemHttpResult>> ApplySourceChange(
+		CaseSourceChangeRequest body,
+		HttpContext httpContext,
+		[FromServices] CaseRegistry registry,
+		[FromServices] ICaseService engine,
+		CancellationToken cancellationToken
+	)
+	{
+		if (!CaseSourceChangeBinding.TryRead(body, registry, out var type, out var change, out var error))
+		{
+			return BadRequest(InvalidRequestTitle, error);
+		}
+
+		var result = await engine.ApplySourceChangeAsync(type, change, httpContext.User, cancellationToken);
+		if (result.IsIdempotentReplay)
+		{
+			httpContext.Response.Headers[IdempotentReplayHeader] = "true";
+		}
+		return ToHttpResult(result, engine);
 	}
 
 	private static ProblemHttpResult NationRequired() =>
